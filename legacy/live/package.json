@@ -8,6 +8,6 @@
   "dependencies": {
     "msedge-tts": "2.1.1",
     "tiktok-live-connector": "2.5.0",
-    "ws": "8.22.1"
+    "ws": "8.23.2"
   }
 }
