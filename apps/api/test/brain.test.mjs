@@ -293,6 +293,65 @@ test('trí tuệ: mỗi đề nộp một lần, quá giờ / đề người kh�
   assert.equal((await post('answer', { roundId: '../x', answers: [] })).json.code, 'ROUND_NOT_FOUND');
 });
 
+test('trí tuệ: chơi lần lượt cả 5 trò, xen chơi lại cao / thấp, người khác và khách — điểm trò cũ không mất', async () => {
+  const { view, play, binh } = setup();
+  // Câu trả lời theo số câu đúng mong muốn (bells: số tiếng nhớ được, ít nhất BELL_START mới có điểm).
+  const answersFor = (game, right) => (solution) => (game === 'bells'
+    ? (right < BELL_START ? [] : (bellReverse(right) ? solution.slice(0, right).reverse() : solution.slice(0, right)))
+    : solution.map((value, index) => (index < right ? value : null)));
+  const expected = {};
+  const check = async (label, result) => {
+    assert.deepEqual(result.answer.json.today, expected, `${label}: today trong câu trả lời`);
+    assert.deepEqual((await view()).me.today, expected, `${label}: GET /api/v1/brain`);
+  };
+  const steps = [['matrix', 6], ['bells', 7], ['matrix', 3], ['series', 5], ['bells', 12], ['math', 10], ['matrix', 9], ['stroop', 12], ['series', 2], ['math', 14]];
+  for (const [game, right] of steps) {
+    // Người khác và khách chơi xen giữa không ảnh hưởng điểm của mình.
+    await play(game, answersFor(game, right), { cookie: binh, waitMs: 40_000 });
+    await play(game, answersFor(game, right), { cookie: null, waitMs: 40_000 });
+    const result = await play(game, answersFor(game, right), { waitMs: 40_000 });
+    assert.equal(result.answer.status, 200, `${game} ${right}: ${JSON.stringify(result.answer.json)}`);
+    const points = result.answer.json.points;
+    const before = expected[game];
+    if (before === undefined || points > before) expected[game] = points;
+    assert.equal(result.answer.json.saved, before === undefined || points > before, `${game} ${right}: saved`);
+    await check(`${game} ${right}`, result);
+  }
+  assert.deepEqual(Object.keys(expected).sort(), [...BRAIN_GAMES].sort());
+  const total = Object.values(expected).reduce((sum, value) => sum + value, 0);
+  assert.deepEqual((await view()).board.today.find((row) => row.name === 'An'), { name: 'An', points: total, games: 5 });
+});
+
+test('trí tuệ: qua 0h — đề bắt đầu trước 0h vẫn tính cho ngày đó, ngày mới bắt đầu lại, điểm hôm qua còn nguyên', async () => {
+  const { view, play, clock, accounts } = setup();
+  // 23:55 ngày 20/11 giờ California (múi giờ của setup).
+  clock.now = Date.UTC(2026, 10, 21, 7, 55);
+  const first = await view();
+  assert.deepEqual([first.day, first.nextAt, first.me.yesterday], ['2026-11-20', Date.UTC(2026, 10, 21, 8, 0), { points: 0, games: 0 }]);
+  const matrix = await play('matrix', (solution) => solution, { waitMs: 60_000 });
+  assert.deepEqual([matrix.answer.json.pastDay, matrix.answer.json.today], [false, { matrix: 100 }]);
+  // Đố số mở lúc 23:59, nộp lúc 00:01: vẫn được tính cho ngày 20 (trước đây bị bỏ mà không báo).
+  clock.now = Date.UTC(2026, 10, 21, 7, 59);
+  const late = await play('series', (solution) => solution.map((value, index) => (index < 7 ? value : null)), { waitMs: 120_000 });
+  const lateJson = late.answer.json;
+  assert.deepEqual([late.answer.status, lateJson.points, lateJson.saved, lateJson.best, lateJson.day, lateJson.pastDay, lateJson.today],
+    [200, 70, true, 70, '2026-11-20', true, {}]);
+  // Ngày mới: Đề hôm nay trống, hôm qua còn đủ, mốc đổi ngày kế tiếp.
+  const next = await view();
+  assert.deepEqual([next.day, next.me.today, next.me.yesterday, next.nextAt], ['2026-11-21', {}, { points: 170, games: 2 }, Date.UTC(2026, 10, 22, 8, 0)]);
+  // Trò đầu tiên của ngày mới là đề chung mới; chỉ tính cho hôm nay.
+  const math = await play('math', (solution) => solution.slice(0, 10));
+  assert.deepEqual([math.round.replay, math.round.previous, math.answer.json.pastDay, math.answer.json.today], [false, null, false, { math: 60 }]);
+  assert.deepEqual((await view()).me.yesterday, { points: 170, games: 2 });
+  const stored = accounts.database.prepare('SELECT day, game, points FROM brain_daily ORDER BY day, game').all().map((row) => [row.day, row.game, row.points]);
+  assert.deepEqual(stored, [['2026-11-20', 'matrix', 100], ['2026-11-20', 'series', 70], ['2026-11-21', 'math', 60]]);
+  // Ngày đổi giờ mùa đông (1/11/2026 ở California): mốc 0h vẫn đúng.
+  clock.now = Date.UTC(2026, 10, 1, 6, 0);
+  assert.equal((await view()).nextAt, Date.UTC(2026, 10, 1, 7, 0));
+  clock.now = Date.UTC(2026, 10, 1, 12, 0);
+  assert.equal((await view()).nextAt, Date.UTC(2026, 10, 2, 8, 0));
+});
+
 test('trí tuệ: chuỗi ngày làm đủ 5 trò, bỏ một ngày là tính lại', async () => {
   const { view, play, clock } = setup();
   const finishDay = async () => {

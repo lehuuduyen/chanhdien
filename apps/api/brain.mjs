@@ -7,10 +7,12 @@
 // điểm).
 // Chống gian lận ở mức trò chơi không có tiền: đề mỗi ngày lấy từ HMAC(secret, ngày) nên không đoán trước được đáp án,
 // đáp án không gửi trình duyệt trước khi nộp, mỗi đề nộp một lần, làm nhanh hơn sức người hoặc quá giờ thì không nhận.
-//   GET  /api/v1/brain                         → { day, games, limits, me, board, players }
+//   GET  /api/v1/brain                         → { day, nextAt, games, limits, me, board, players } (nextAt: mốc đổi sang ngày
+//                                                  mới theo GARDEN_TIMEZONE; me.yesterday: { points, games } của hôm qua)
 //   POST /api/v1/brain/round  { game }          → { ok, roundId, game, limitMs, problem, practice, previous, replay }
 //   POST /api/v1/brain/answer { roundId, answers } → daily: { ok, points, correct, wrong, total, solution, percent, saved,
-//                                                  previous, practice, today, streak } · iq: { ok, correct, total, index, percent,
+//                                                  previous, best, day, pastDay, practice, today, streak }
+// Đề bắt đầu trước 0h mà nộp sau 0h vẫn được tính cho ngày của đề (pastDay); today luôn là điểm của ngày hiện tại. · iq: { ok, correct, total, index, percent,
 //                                                  calibrated, strengths, solution, best } · duel: { ok, correct, total,
 //                                                  ms, solution }
 // Đấu trí 1–1 (khiêu chiến trong phòng, máy realtime làm trọng tài): máy realtime tạo trận qua API nội bộ — mỗi bên người
@@ -48,6 +50,19 @@ const CHALLENGE_ID = /^g-[0-9a-f-]{36}$/;
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 const previousDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+
+// Mốc (ms) bắt đầu ngày kế tiếp theo múi giờ: tìm nhị phân trong 26 giờ tới (đúng cả ngày đổi giờ mùa hè).
+function nextDayStart(at, timeZone) {
+  const day = gardenDay(at, timeZone);
+  let low = at;
+  let high = at + 26 * 3_600_000;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (gardenDay(middle, timeZone) === day) low = middle;
+    else high = middle;
+  }
+  return high;
+}
 
 export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles', now = Date.now, random = () => randomInt(0, 2 ** 32 - 1) }) {
   db.exec(`
@@ -179,6 +194,12 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
   }
 
   const todayOf = (accountId, day) => Object.fromEntries(query.dailyAll.all(accountId, day).map((row) => [row.game, row.points]));
+  // Mốc đổi ngày, tính một lần mỗi ngày.
+  let nextAtCache = { day: null, at: 0 };
+  const nextAt = (day) => {
+    if (nextAtCache.day !== day) nextAtCache = { day, at: nextDayStart(now(), timeZone) };
+    return nextAtCache.at;
+  };
 
   return {
     view(accountId) {
@@ -189,11 +210,14 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
         quiz: query.quizBoard.all(now() - QUIZ_BOARD_DAYS * DAY_MS, BOARD_LIMIT).map((row) => ({ name: row.name, wins: row.wins, plays: row.plays })),
       };
       const players = query.playersToday.get(day).count;
-      if (!accountId) return { day, me: null, board, players };
+      if (!accountId) return { day, nextAt: nextAt(day), me: null, board, players };
+      const yesterday = Object.values(todayOf(accountId, previousDay(day)));
       return {
         day,
+        nextAt: nextAt(day),
         me: {
           today: todayOf(accountId, day),
+          yesterday: { points: yesterday.reduce((sum, value) => sum + value, 0), games: yesterday.length },
           streak: streak(accountId),
           bestIq: query.iqBest.get(accountId).best ?? null,
           iq: query.iqHistory.all(accountId, HISTORY_LIMIT).map((row) => ({ index: row.iq, correct: row.correct, total: row.total, ms: row.ms, at: row.at })),
@@ -319,16 +343,19 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
         };
       }
 
-      const member = Boolean(accountId) && !round.practice && round.day === today();
+      // Lưu vào ngày của đề: đề bắt đầu trước 0h mà nộp sau 0h vẫn được tính cho hôm đó (không mất lượt vừa làm).
+      const member = Boolean(accountId) && !round.practice;
       const previous = member ? query.daily.get(accountId, round.day, round.game)?.points ?? null : null;
       // saved: lần đầu, hoặc cao hơn điểm cao nhất trước đó.
       const saved = member && query.saveDaily.run(accountId, round.day, round.game, graded.points, name || '?', at).changes > 0;
+      const best = member ? query.daily.get(accountId, round.day, round.game).points : null;
+      const day = today();
       const others = query.dayScores.all(round.day, round.game, accountId || '').map((row) => row.points);
       const percent = others.length >= DAILY_PERCENT_MIN ? Math.round(percentileOf(graded.points, others) * 100) : null;
       return {
         ok: true, game: round.game, points: graded.points, correct: graded.correct, wrong: graded.wrong, total: graded.total,
-        solution: graded.solution, percent, saved, previous, practice: Boolean(round.practice),
-        today: accountId ? todayOf(accountId, round.day) : null, streak: accountId ? streak(accountId) : 0,
+        solution: graded.solution, percent, saved, previous, best, day: round.day, pastDay: round.day !== day, practice: Boolean(round.practice),
+        today: accountId ? todayOf(accountId, day) : null, streak: accountId ? streak(accountId) : 0,
       };
     },
   };
