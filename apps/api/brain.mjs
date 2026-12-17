@@ -2,13 +2,15 @@
 // và "Test IQ vui" 30 câu (24 câu khó) / 20 phút ra chỉ số tham khảo. Đề sinh ở brain-puzzles.mjs; server ra đề, giữ đáp án, chấm.
 // Không thưởng xu (giống Bấm Giờ): thành viên được lưu điểm ngày, chuỗi ngày làm đủ 5 trò, chỉ số tốt nhất, lên Bảng
 // vàng. Khách chơi được hết, không lưu điểm ngày; bài Test IQ của khách vẫn được tính vào mẫu so sánh (không lên Bảng
-// vàng). Mỗi trò Đề hôm nay chỉ lần đầu trong ngày được tính điểm, các lần sau là chơi tập.
+// vàng). Mỗi trò Đề hôm nay chơi lại được bao nhiêu lần cũng được, giữ điểm cao nhất trong ngày. Lần đầu xin đề của mỗi
+// trò là đề chung của cả ngày; các lần sau là đề ngẫu nhiên mới (nộp xong trang thấy đáp án, chơi lại đề cũ là được trọn
+// điểm).
 // Chống gian lận ở mức trò chơi không có tiền: đề mỗi ngày lấy từ HMAC(secret, ngày) nên không đoán trước được đáp án,
 // đáp án không gửi trình duyệt trước khi nộp, mỗi đề nộp một lần, làm nhanh hơn sức người hoặc quá giờ thì không nhận.
 //   GET  /api/v1/brain                         → { day, games, limits, me, board, players }
-//   POST /api/v1/brain/round  { game }          → { ok, roundId, game, limitMs, problem, practice, previous }
+//   POST /api/v1/brain/round  { game }          → { ok, roundId, game, limitMs, problem, practice, previous, replay }
 //   POST /api/v1/brain/answer { roundId, answers } → daily: { ok, points, correct, wrong, total, solution, percent, saved,
-//                                                  practice, today, streak } · iq: { ok, correct, total, index, percent,
+//                                                  previous, practice, today, streak } · iq: { ok, correct, total, index, percent,
 //                                                  calibrated, strengths, solution, best } · duel: { ok, correct, total,
 //                                                  ms, solution }
 // Đấu trí 1–1 (khiêu chiến trong phòng, máy realtime làm trọng tài): máy realtime tạo trận qua API nội bộ — mỗi bên người
@@ -60,6 +62,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       finished INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS brain_rounds_created ON brain_rounds (created_at);
+    CREATE INDEX IF NOT EXISTS brain_rounds_account ON brain_rounds (account_id, day, game);
     CREATE TABLE IF NOT EXISTS brain_daily (
       account_id TEXT NOT NULL,
       day TEXT NOT NULL,
@@ -114,8 +117,12 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     finish: db.prepare('UPDATE brain_rounds SET finished = 1 WHERE id = ? AND finished = 0'),
     prune: db.prepare('DELETE FROM brain_rounds WHERE created_at < ?'),
     daily: db.prepare('SELECT points FROM brain_daily WHERE account_id = ? AND day = ? AND game = ?'),
+    roundedToday: db.prepare('SELECT 1 FROM brain_rounds WHERE account_id = ? AND day = ? AND game = ? LIMIT 1'),
     dailyAll: db.prepare('SELECT game, points FROM brain_daily WHERE account_id = ? AND day = ?'),
-    saveDaily: db.prepare('INSERT OR IGNORE INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, ?, ?, ?)'),
+    // Giữ điểm cao nhất trong ngày; bằng điểm cũ thì giữ lần trước (Bảng vàng xếp ai đạt trước lên trên).
+    saveDaily: db.prepare(`INSERT INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (account_id, day, game) DO UPDATE SET points = excluded.points, display_name = excluded.display_name, at = excluded.at
+      WHERE excluded.points > brain_daily.points`),
     dayScores: db.prepare('SELECT points FROM brain_daily WHERE day = ? AND game = ? AND account_id != ?'),
     completeDays: db.prepare('SELECT day FROM brain_daily WHERE account_id = ? GROUP BY day HAVING COUNT(*) >= ? ORDER BY day DESC LIMIT 400'),
     boardToday: db.prepare(`SELECT MAX(display_name) AS name, SUM(points) AS total, COUNT(*) AS games, MAX(at) AS last
@@ -202,13 +209,17 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       const at = now();
       prune(at);
       const day = today();
-      const seed = game === 'iq' ? random() : dailySeed(day, game);
+      // Thành viên: lần đầu xin đề trò này trong ngày là đề chung, các lần sau là đề mới ngẫu nhiên — xét theo đề đã
+      // xin (không theo điểm đã lưu) để không xin hai đề chung cùng lúc, nộp một đề xem đáp án rồi chép sang đề kia.
+      const replay = game !== 'iq' && Boolean(accountId) && Boolean(query.roundedToday.get(accountId, day, game));
+      const seed = game === 'iq' || replay ? random() : dailySeed(day, game);
+      // Điểm cao nhất hôm nay của trò này (null: chưa có); lần này cao hơn thì thay.
       const previous = game !== 'iq' && accountId ? query.daily.get(accountId, day, game)?.points ?? null : null;
-      // Khách luôn là chơi tập (không lưu); thành viên đã có điểm hôm nay ở trò này cũng vậy.
-      const practice = game !== 'iq' && (!accountId || previous !== null);
+      // Khách luôn là chơi tập (không lưu điểm).
+      const practice = game !== 'iq' && !accountId;
       const id = randomBytes(16).toString('hex');
       query.insertRound.run(id, accountId || null, game, day, seed, practice ? 1 : 0, at);
-      return { ok: true, roundId: id, game, limitMs: BRAIN_LIMITS[game], problem: buildPuzzle(game, seed).problem, practice, previous };
+      return { ok: true, roundId: id, game, limitMs: BRAIN_LIMITS[game], problem: buildPuzzle(game, seed).problem, practice, previous, replay };
     },
 
     // ---- Đố vui nhiều người ----
@@ -307,13 +318,15 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
         };
       }
 
-      const saved = Boolean(accountId) && !round.practice && round.day === today();
-      if (saved) query.saveDaily.run(accountId, round.day, round.game, graded.points, name || '?', at);
+      const member = Boolean(accountId) && !round.practice && round.day === today();
+      const previous = member ? query.daily.get(accountId, round.day, round.game)?.points ?? null : null;
+      // saved: lần đầu, hoặc cao hơn điểm cao nhất trước đó.
+      const saved = member && query.saveDaily.run(accountId, round.day, round.game, graded.points, name || '?', at).changes > 0;
       const others = query.dayScores.all(round.day, round.game, accountId || '').map((row) => row.points);
       const percent = others.length >= DAILY_PERCENT_MIN ? Math.round(percentileOf(graded.points, others) * 100) : null;
       return {
         ok: true, game: round.game, points: graded.points, correct: graded.correct, wrong: graded.wrong, total: graded.total,
-        solution: graded.solution, percent, saved, practice: Boolean(round.practice),
+        solution: graded.solution, percent, saved, previous, practice: Boolean(round.practice),
         today: accountId ? todayOf(accountId, round.day) : null, streak: accountId ? streak(accountId) : 0,
       };
     },

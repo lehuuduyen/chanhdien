@@ -227,23 +227,38 @@ test('trí tuệ: chấm điểm từng trò, lượt gõ ngược của chuông
   assert.equal(gradePuzzle('series', seed, 'x', 10_000).code, 'INVALID');
 });
 
-test('trí tuệ: Đề hôm nay — ai cũng cùng đề, lần đầu mỗi trò mới tính điểm, khách chơi được nhưng không lưu', async () => {
-  const { view, play, post, binh } = setup();
+test('trí tuệ: Đề hôm nay — lần đầu ai cũng cùng đề, chơi lại là đề mới và giữ điểm cao nhất, khách chơi được nhưng không lưu', async () => {
+  const { view, play, post, binh, accounts } = setup();
+  const seedOf = (roundId) => accounts.database.prepare('SELECT seed FROM brain_rounds WHERE id = ?').get(roundId).seed;
   const first = await view();
   assert.deepEqual(first.games, BRAIN_GAMES);
   assert.deepEqual([first.me.today, first.me.streak, first.me.bestIq], [{}, 0, null]);
-  const { round, answer } = await play('matrix', (solution) => solution);
-  assert.equal(round.practice, false);
+  const { round, answer } = await play('matrix', (solution) => solution.map((value, index) => (index < 4 ? null : value)));
+  assert.deepEqual([round.practice, round.previous, round.replay], [false, null, false]);
   assert.equal(round.problem.items.length, QUIZ_ITEMS);
   assert.ok(round.problem.items.every((item) => !('answer' in item)));
-  assert.deepEqual([answer.status, answer.json.points, answer.json.saved, answer.json.today], [200, 100, true, { matrix: 100 }]);
+  const firstPoints = answer.json.points;
+  assert.ok(firstPoints > 0 && firstPoints < 100, `lần đầu ${firstPoints} điểm`);
+  assert.deepEqual([answer.status, answer.json.saved, answer.json.previous, answer.json.today], [200, true, null, { matrix: firstPoints }]);
   assert.equal(answer.json.solution.length, QUIZ_ITEMS, 'nộp xong mới có đáp án để xem lại');
   // Người khác cùng ngày nhận đúng đề đó.
   const other = await post('round', { game: 'matrix' }, binh);
   assert.deepEqual(other.json.problem, round.problem);
-  // Làm lại: chơi tập, không đổi điểm đã lưu.
-  const again = await play('matrix', () => []);
-  assert.deepEqual([again.round.practice, again.round.previous, again.answer.json.saved, again.answer.json.today.matrix], [true, 100, false, 100]);
+  // Chơi lại: đề mới (đáp án đề chung đã lộ sau khi nộp), thấp hơn thì giữ điểm cũ.
+  const lower = await play('matrix', () => []);
+  assert.deepEqual([lower.round.practice, lower.round.previous, lower.round.replay], [false, firstPoints, true]);
+  assert.notDeepEqual(lower.round.problem, round.problem);
+  assert.deepEqual([lower.answer.json.points, lower.answer.json.saved, lower.answer.json.previous, lower.answer.json.today.matrix], [0, false, firstPoints, firstPoints]);
+  // Cao hơn thì thay điểm cao nhất, Bảng vàng tính theo điểm đó.
+  const higher = await play('matrix', (solution) => solution);
+  assert.deepEqual([higher.round.previous, higher.answer.json.points, higher.answer.json.saved, higher.answer.json.previous, higher.answer.json.today.matrix],
+    [firstPoints, 100, true, firstPoints, 100]);
+  const same = await play('matrix', (solution) => solution);
+  assert.deepEqual([same.answer.json.points, same.answer.json.saved, same.answer.json.today.matrix], [100, false, 100]);
+  // Xin hai đề cùng lúc: chỉ đề đầu là đề chung, nộp đề đó xem đáp án rồi chép sang đề kia không được trọn điểm.
+  const opened = [(await post('round', { game: 'math' })).json, (await post('round', { game: 'math' })).json];
+  assert.deepEqual(opened.map((item) => item.replay), [false, true]);
+  assert.notEqual(seedOf(opened[0].roundId), seedOf(opened[1].roundId));
   // Khách: chơi tập, không lưu, không lên Bảng vàng.
   const guest = await play('series', (solution) => solution, { cookie: null });
   assert.deepEqual([guest.round.practice, guest.answer.json.points, guest.answer.json.saved, guest.answer.json.today], [true, 100, false, null]);

@@ -9,6 +9,8 @@ const GAMES = ['bells', 'matrix', 'series', 'math', 'stroop'];
 // Loại câu của Test IQ (mỗi loại 5 câu), theo thứ tự hiện thanh điểm mạnh.
 const IQ_KINDS = ['matrix', 'rotation', 'series', 'numgrid', 'analogy', 'balance'];
 const ICONS = { bells: '🔔', matrix: '🪷', series: '🔢', math: '🧮', stroop: '🎨' };
+// Điểm tối đa mỗi trò Đề hôm nay (server chấm 0–100).
+const MAX_POINTS = 100;
 const INSTRUMENTS = ['🔔', '🪵', '🎐', '🥁'];
 // Màu hình ma trận theo chỉ số trong đề: vàng, đỏ, ngọc, lam.
 const SHAPE_COLORS = ['#ecbc4c', '#e5553f', '#3fc08a', '#5293e6'];
@@ -360,7 +362,7 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     hero.append(el('span', 'brain-hero-icon', ICONS[game]), el('b', '', tr(`game.${game}`)), el('small', '', tr(`skill.${game}`)));
     parts.push(hero, note(tr(`howto.${game}`)));
     const before = todayScores()[game];
-    if (account() && before !== undefined) parts.push(note(tr('practice.note', { points: before }), 'brain-small'));
+    if (account() && before !== undefined) parts.push(note(tr(before >= MAX_POINTS ? 'replay.max' : 'replay.note', { points: before }), 'brain-small'));
     parts.push(button('brain-start', tr('start'), () => start(game)));
     return parts;
   }
@@ -701,7 +703,13 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     hero.append(el('span', 'brain-hero-icon', badge), el('b', 'brain-big', tr('result.points', { points: result.points })), el('small', '', tr(`game.${game}`)));
     parts.push(hero);
     parts.push(note(result.percent === null ? tr('result.first') : tr('result.percent', { n: result.percent }), 'brain-percent'));
-    parts.push(note(result.saved ? tr('result.saved') : result.practice && account() ? tr('result.practice') : tr('result.guest'), 'brain-small'));
+    // Thành viên giữ điểm cao nhất trong ngày: lần đầu / kỷ lục mới thì lưu, thấp hơn thì nhắc điểm đang giữ.
+    const best = result.today?.[game];
+    const record = result.saved && Number.isInteger(result.previous);
+    const saveNote = !account() || result.practice ? tr('result.guest')
+      : record ? tr('result.record', { previous: result.previous })
+        : !result.saved && best !== undefined ? tr('result.kept', { points: best }) : tr('result.saved');
+    parts.push(note(saveNote, record ? 'brain-done' : 'brain-small'));
     if (game === 'bells') parts.push(note(tr('result.bells', { n: result.correct })));
     else if (game === 'math' || game === 'stroop') parts.push(note(tr('result.speed', { right: result.correct, wrong: result.wrong })));
     else {
@@ -710,6 +718,8 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     }
     const next = nextGame();
     const actions = el('div', 'brain-actions');
+    // Chơi lại (đề mới) để nâng điểm cao nhất hôm nay.
+    const replay = button('chip', tr('result.again'), () => start(game));
     if (next) {
       actions.append(button('brain-start', tr('result.next'), () => {
         screen = { type: 'howto', game: next };
@@ -719,7 +729,7 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       parts.push(note(tr('result.allDone'), 'brain-done'));
       actions.append(button('brain-share', tr('daily.share'), () => share('daily')));
     }
-    actions.append(button('chip', tr('result.list'), () => {
+    actions.append(replay, button('chip', tr('result.list'), () => {
       screen = null;
       tab = 'daily';
       render();
@@ -1269,7 +1279,9 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       if (game === 'duel') {
         parts.push(head(`🧩 ${tr('duel.title')}`, cancelDuel), duelLine());
       } else parts.push(head(game === 'iq' ? tr('card.iq') : tr(`game.${game}`), quit));
-      if (round.practice && round.previous !== null && account()) parts.push(note(tr('result.practice'), 'brain-small'));
+      if (account() && Number.isInteger(round.previous)) {
+        parts.push(note(tr(round.previous >= MAX_POINTS ? 'replay.max' : 'replay.badge', { points: round.previous }), 'brain-small'));
+      }
       parts.push(game === 'bells' ? bellsPlay(round) : game === 'math' || game === 'stroop' ? speedPlay(game, round) : quizPlay(game, round));
       if (game === 'iq' || game === 'duel') parts.push(button('chip brain-submit', tr('iq.submit'), () => submit(game, round, [...liveAnswers])));
     } else if (screen.type === 'duel-wait') {
