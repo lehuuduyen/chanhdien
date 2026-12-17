@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseServerMessage } from '@chanh-dien/protocol';
+import { parseServerMessage, PROTOCOL_VERSION } from '@chanh-dien/protocol';
 import { THIEN_RULES } from '@chanh-dien/room-rules';
 import { buildQuizRoom } from '../../api/brain-puzzles.mjs';
 import { QuizGame } from '../quiz.mjs';
@@ -112,4 +112,19 @@ test('đố vui: API không cho đề thì về hàng chờ; bot không tự xin
   game.stop();
   const disabled = new QuizGame({ room: { participants: new Map([['an', { id: 'an' }]]), broadcast() {}, epoch: 1 }, rules: THIEN_RULES.quiz });
   assert.equal(disabled.join('an').error, 'NOT_ALLOWED', 'không có nguồn đề thì không mở');
+});
+
+test('đố vui: mọi loại câu của bộ đề (10 loại, nhiều hạt giống) đều hợp lệ trong quiz.state', () => {
+  const kinds = new Set();
+  for (let seed = 1; seed <= 200; seed += 1) {
+    for (const item of buildQuizRoom(seed * 7919)) {
+      kinds.add(item.problem.kind);
+      const message = {
+        v: PROTOCOL_VERSION, type: 'quiz.state', epoch: 1, phase: 'question', round: 1, lobby: [], players: [], minPlayers: 2,
+        endsAt: 1, index: 0, total: 12, question: item.problem,
+      };
+      assert.equal(parseServerMessage(message).ok, true, JSON.stringify(item.problem).slice(0, 300));
+    }
+  }
+  assert.equal(kinds.size, 10);
 });

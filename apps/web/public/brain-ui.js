@@ -6,8 +6,8 @@ import { lang, onLangChange } from '/thien-i18n.js';
 import { brainText } from '/brain-text.js';
 
 const GAMES = ['bells', 'matrix', 'series', 'math', 'stroop'];
-// Loại câu của Test IQ (mỗi loại 5 câu), theo thứ tự hiện thanh điểm mạnh.
-const IQ_KINDS = ['matrix', 'rotation', 'series', 'numgrid', 'analogy', 'balance'];
+// Loại câu của Test IQ (mỗi loại 3 câu), theo thứ tự hiện thanh điểm mạnh: 5 loại hình rồi 5 loại số / chữ.
+const IQ_KINDS = ['matrix', 'rotation', 'oddone', 'figseq', 'analogy', 'series', 'numgrid', 'numfig', 'balance', 'code'];
 const ICONS = { bells: '🔔', matrix: '🪷', series: '🔢', math: '🧮', stroop: '🎨' };
 // Điểm tối đa mỗi trò Đề hôm nay (server chấm 0–100).
 const MAX_POINTS = 100;
@@ -55,6 +55,53 @@ function tile(cell) {
   // Cỡ z: 0 nhỏ, 1 vừa, 2 to (ma trận khó có cỡ đổi theo luật).
   const radius = [10, 14.5, 19][cell.z ?? 1];
   for (const [x, y] of spots) root.append(shapeNode(cell.s, x, y, radius, SHAPE_COLORS[cell.c], cell.f === 1));
+  return root;
+}
+
+// ---- Dãy hình: khung 3 × 3, chấm (d) và tam giác (t) ở 8 ô viền (0 góc trên trái, theo chiều kim đồng hồ), mũi tên
+// ở giữa (r: 0 hướng lên, mỗi nấc 45° theo chiều kim đồng hồ) ----
+const RING_SPOTS = [[18, 18], [50, 18], [82, 18], [82, 50], [82, 82], [50, 82], [18, 82], [18, 50]];
+function seqFrame(frame) {
+  const root = svg('svg', { viewBox: '0 0 100 100', class: 'brain-tile', 'aria-hidden': 'true' });
+  if (!frame) {
+    const mark = svg('text', { x: 50, y: 66, 'text-anchor': 'middle', class: 'brain-tile-q' });
+    mark.textContent = '?';
+    root.append(mark);
+    return root;
+  }
+  for (const [x, y] of [...RING_SPOTS, [50, 50]]) root.append(svg('rect', { x: x - 14, y: y - 14, width: 28, height: 28, rx: 5, fill: 'rgba(255,255,255,.07)' }));
+  if (frame.d !== null) {
+    const [x, y] = RING_SPOTS[frame.d];
+    root.append(svg('circle', { cx: x, cy: y, r: 9, fill: SHAPE_COLORS[0] }));
+  }
+  if (frame.t !== null) {
+    const [x, y] = RING_SPOTS[frame.t];
+    root.append(svg('polygon', { points: `${x},${y - 10} ${x + 10},${y + 8} ${x - 10},${y + 8}`, fill: SHAPE_COLORS[1] }));
+  }
+  if (frame.r !== null) {
+    const arrow = svg('g', { transform: `rotate(${frame.r * 45} 50 50)` });
+    arrow.append(
+      svg('line', { x1: 50, y1: 60, x2: 50, y2: 42, stroke: SHAPE_COLORS[3], 'stroke-width': 4, 'stroke-linecap': 'round' }),
+      svg('polygon', { points: '50,37 57,47 43,47', fill: SHAPE_COLORS[3] }),
+    );
+    root.append(arrow);
+  }
+  return root;
+}
+
+// ---- Số trong hình: tam giác, số ở 3 đỉnh (trên, dưới trái, dưới phải) và số giữa (null: dấu ?) ----
+function numberTriangle([top, left, right, middle], format) {
+  const root = svg('svg', { viewBox: '0 0 100 92', class: 'brain-numfig-svg', 'aria-hidden': 'true' });
+  root.append(svg('polygon', { points: '50,14 88,80 12,80', fill: 'rgba(255,255,255,.06)', stroke: 'rgba(178,150,255,.55)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  const label = (x, y, value, className) => {
+    const text = svg('text', { x, y, 'text-anchor': 'middle', class: className });
+    text.textContent = value === null || value === undefined ? '?' : format(value);
+    root.append(text);
+  };
+  label(50, 10, top, 'brain-numfig-n');
+  label(19, 92, left, 'brain-numfig-n');
+  label(81, 92, right, 'brain-numfig-n');
+  label(50, 63, middle, middle === null || middle === undefined ? 'brain-numfig-q' : 'brain-numfig-mid');
   return root;
 }
 
@@ -165,6 +212,13 @@ function timerBar(limitMs, onEnd, format) {
   tick();
   return { node: wrap, stop() { done = true; cancelAnimationFrame(frame); } };
 }
+
+// Số câu từng loại trong bài (thanh điểm mạnh của Test IQ: đúng / số câu).
+const kindTotals = (round) => {
+  const totals = {};
+  for (const item of round?.problem?.items || []) totals[item.kind] = (totals[item.kind] || 0) + 1;
+  return totals;
+};
 
 const loadImage = (src) => new Promise((resolve, reject) => {
   const image = new Image();
@@ -482,6 +536,41 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       balance.append(target);
       board.replaceChildren(balance);
       options.replaceChildren(...item.options.map((value, choice) => pick('brain-option number', value.toLocaleString(locale()), choice)));
+    } else if (kind === 'oddone') {
+      board.replaceChildren();
+      options.replaceChildren(...item.options.map((cell, choice) => pick('brain-option', tile(cell), choice)));
+    } else if (kind === 'figseq') {
+      const strip = el('div', 'brain-seq');
+      for (const frame of [...item.frames, null]) {
+        const box = el('span', frame ? 'brain-seq-frame' : 'brain-seq-frame missing');
+        box.append(seqFrame(frame));
+        strip.append(box);
+      }
+      board.replaceChildren(strip);
+      options.replaceChildren(...item.options.map((frame, choice) => pick('brain-option', seqFrame(frame), choice)));
+    } else if (kind === 'numfig') {
+      const row = el('div', 'brain-numfig');
+      const format = (value) => value.toLocaleString(locale());
+      for (const figure of item.figures) row.append(numberTriangle(figure, format));
+      board.replaceChildren(row);
+      options.replaceChildren(...item.options.map((value, choice) => pick('brain-option number', value.toLocaleString(locale()), choice)));
+    } else if (kind === 'code') {
+      // Hai dòng chữ cái: ví dụ từ → mã, rồi từ cần mã → ?; dưới là bảng chữ cái để đếm bậc.
+      const word = (text, className = '') => {
+        const group = el('span', `brain-code-word ${className}`.trim());
+        for (const letter of text) group.append(el('b', '', letter));
+        return group;
+      };
+      const code = el('div', 'brain-code');
+      const line = (from, to) => {
+        const row = el('div', 'brain-code-row');
+        row.append(from, el('i', '', '→'), to);
+        return row;
+      };
+      code.append(line(word(item.word), word(item.coded)), line(word(item.target), word('?'.repeat(item.target.length), 'missing')),
+        el('p', 'brain-code-abc', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'));
+      board.replaceChildren(code);
+      options.replaceChildren(...item.options.map((value, choice) => pick('brain-option code', value, choice)));
     } else {
       board.replaceChildren(el('p', 'brain-terms', `${item.terms.map((value) => value.toLocaleString(locale())).join(', ')}, ?`));
       options.replaceChildren(...item.options.map((value, choice) => pick('brain-option number', value.toLocaleString(locale()), choice)));
@@ -769,11 +858,12 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       row.append(el('span', '', label), track, el('b', '', text));
       return row;
     };
-    // Mỗi loại câu 5 câu (ma trận, xoay hình, dãy số, bảng số); thanh thời gian = phần thời gian còn dư.
+    // Số câu đúng / số câu của từng loại; thanh thời gian = phần thời gian còn dư.
     const { seconds: spent } = result.strengths;
     const limit = Math.round((screen.round?.limitMs || 1_200_000) / 1000);
+    const totals = kindTotals(screen.round);
     bars.append(
-      ...IQ_KINDS.map((kind) => bar(tr(`iq.${kind}`), result.strengths[kind] || 0, 5, `${result.strengths[kind] || 0}/5`)),
+      ...IQ_KINDS.filter((kind) => totals[kind]).map((kind) => bar(tr(`iq.${kind}`), result.strengths[kind] || 0, totals[kind], `${result.strengths[kind] || 0}/${totals[kind]}`)),
       bar(tr('iq.time'), Math.max(0, limit - spent), limit, tr('iq.minutes', { m: Math.floor(spent / 60), s: spent % 60 })),
     );
     parts.push(bars, reviewDots(answers, result.solution));
@@ -839,20 +929,24 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
         g.font = `500 50px ${sans}`;
         g.fillText(tr('iq.correct', { n: result.correct, total: result.total }), 540, 1030);
         if (result.percent !== null) g.fillText(tr('iq.percent', { n: result.percent }), 540, 1100);
-        const bars = IQ_KINDS.map((kind) => [tr(`iq.${kind}`), result.strengths[kind] || 0]);
-        bars.forEach(([label, value], index) => {
-          const y = 1175 + index * 66;
+        // 10 loại câu: hai cột (loại hình bên trái, loại số / chữ bên phải), mỗi thanh đúng / số câu của loại đó.
+        const totals = kindTotals(screen?.round);
+        const bars = IQ_KINDS.filter((kind) => totals[kind]).map((kind) => [tr(`iq.${kind}`), result.strengths[kind] || 0, totals[kind]]);
+        const rows = Math.ceil(bars.length / 2);
+        bars.forEach(([label, value, total], index) => {
+          const x = index < rows ? 110 : 580;
+          const y = 1180 + (index % rows) * 78;
           g.textAlign = 'left';
-          g.font = `500 40px ${sans}`;
+          g.font = `500 34px ${sans}`;
           g.fillStyle = '#cdbb9b';
-          g.fillText(label, 170, y);
+          g.fillText(label, x, y);
           g.textAlign = 'right';
           g.fillStyle = '#f3e6cc';
-          g.fillText(`${value}/5`, 910, y);
+          g.fillText(`${value}/${total}`, x + 390, y);
           g.fillStyle = 'rgba(255,255,255,.12)';
-          g.fillRect(170, y + 14, 740, 14);
+          g.fillRect(x, y + 14, 390, 12);
           g.fillStyle = '#ecbc4c';
-          g.fillRect(170, y + 14, 740 * (value / 5), 14);
+          g.fillRect(x, y + 14, 390 * (value / total), 12);
         });
         g.textAlign = 'center';
       } else {

@@ -14,13 +14,18 @@
 //              hai dãy, xen kẽ hai phép, giai thừa…); tìm số kế tiếp.
 //   numgrid  — Bảng số: mỗi hàng 3 số theo cùng một phép (a + b, a × b, (a + b) × 2, a² + b, tổng hàng không đổi…);
 //              tìm số còn thiếu. Hai hàng đầu chỉ khớp đúng một phép.
-//   analogy  — Tương quan hình: nhìn A đổi thành B rồi áp dụng đúng các thay đổi hình / màu / số lượng / cỡ / nét cho C.
+//   analogy  — Tương quan hình: A đổi thành B ở vài thuộc tính (hình / màu / số lượng / cỡ / nét); C giống A ở các thuộc
+//              tính đó, đổi C theo đúng cách ấy.
 //   balance  — Cân hình: suy ra giá trị từng biểu tượng từ 2–3 phương trình hình rồi tính nhóm hình cuối.
+//   oddone   — Khác loại: 5 hình, 4 hình cùng một đặc điểm, tìm hình còn lại.
+//   figseq   — Dãy hình: chấm / tam giác đi quanh khung 3 × 3, mũi tên ở giữa xoay theo nấc; chọn khung kế tiếp.
+//   numfig   — Số trong hình: số giữa tam giác tính từ 3 số ở đỉnh; tìm số giữa của tam giác thứ ba.
+//   code     — Mã chữ: từ 4 chữ cái mã hóa bằng cách dời chữ (có thể đảo ngược); tìm mã của từ khác.
 // Trò (mỗi trò tối đa 100 điểm, Đề hôm nay tối đa 500):
 //   bells  — Nhớ tiếng chuông: chuông / mõ / khánh / trống vang theo thứ tự, gõ lại; mỗi lượt dài thêm một tiếng. Từ
 //            chuỗi 5 tiếng, lượt lẻ (5, 7, 9…) phải gõ NGƯỢC lại.
-//   matrix — Đố hình: 10 câu ma trận + xoay hình.
-//   series — Đố số: 10 câu dãy số + bảng số.
+//   matrix — Đố hình: 10 câu, mỗi loại 2 câu: ma trận, xoay hình, khác loại, dãy hình, tương quan hình.
+//   series — Đố số: 10 câu, mỗi loại 2 câu: dãy số, bảng số, số trong hình, mã chữ, cân hình.
 //   math   — Tính nhẩm 60 giây: câu khó là phép hai bước (nhân chia trước), bình phương, phần trăm, nhân / chia số lớn.
 //   stroop — Màu mực 40 giây: chữ tên màu tô bằng màu khác; câu khó đổi luật bất ngờ (🖌 chọn màu mực / 🔤 chọn theo chữ).
 
@@ -37,10 +42,12 @@ export const BELL_START = 3;
 export const QUIZ_ITEMS = 10;
 export const SPEED_ITEMS = 60;
 export const IQ_ITEMS = 30;
-export const IQ_KINDS = Object.freeze(['matrix', 'rotation', 'series', 'numgrid', 'analogy', 'balance']);
+export const IQ_KINDS = Object.freeze(['matrix', 'rotation', 'oddone', 'figseq', 'analogy', 'series', 'numgrid', 'numfig', 'balance', 'code']);
+// Số câu mỗi loại trong Test IQ.
+export const IQ_PER_KIND = 3;
 // Đấu trí 1–1 (khiêu chiến trong phòng): hai bên cùng một đề DUEL_ITEMS câu, ai đúng nhiều hơn thắng, bằng thì ai nhanh hơn.
 export const DUEL_ITEMS = 10;
-// Đố vui nhiều người (phòng chánh điện): QUIZ_ROOM_ITEMS câu, 2 dễ rồi 10 khó (83 %), đủ 6 loại; máy realtime giữ đáp án.
+// Đố vui nhiều người (phòng chánh điện): QUIZ_ROOM_ITEMS câu, 2 dễ rồi 10 khó (83 %), đủ 10 loại; máy realtime giữ đáp án.
 export const QUIZ_ROOM_ITEMS = 12;
 // Chỉ số tham khảo khi chưa đủ người làm bài: giữ cùng tỉ lệ với thang cũ 9 ± 3,5 / 20 sau khi tăng lên 30 câu.
 export const IQ_PRIOR = Object.freeze({ mean: 13.5, sd: 5.25 });
@@ -434,22 +441,17 @@ export function numgridItem(random, level) {
 }
 
 // ---- Tương quan hình ----
-// A → B cho biết một phép đổi trên tối đa ba thuộc tính. Người chơi áp dụng đúng phép đó cho C. Mọi thuộc tính đều là
-// vòng hữu hạn, vì vậy A và B xác định duy nhất độ dịch; test có thể suy ngược đáp án mà không dùng bí mật của bộ sinh.
+// A → B đổi 1–3 thuộc tính (hình / màu / số lượng / cỡ / kiểu tô) sang giá trị khác. C giống A ở mọi thuộc tính có đổi
+// và khác A ở 1–2 thuộc tính không đổi (để nhiễu), nên "đổi X thành Y" áp thẳng được cho C: đáp án là C với các thuộc
+// tính đó lấy giá trị của B. Không có thứ tự ẩn — trước đây đề đổi theo vòng tròn → vuông → tam giác → cánh sen, người
+// chơi không thể biết thứ tự đó.
 const ANALOGY_ATTRS = ['s', 'c', 'n', 'z', 'f'];
-const ANALOGY_MOD = { s: 4, c: 4, n: 3, z: 3, f: 2 };
-const analogyIndex = (attr, value) => (attr === 'n' ? value - 1 : value);
-const analogyValue = (attr, value) => (attr === 'n' ? value + 1 : value);
+const ANALOGY_VALUES = { s: [0, 1, 2, 3], c: [0, 1, 2, 3], n: [1, 2, 3], z: [0, 1, 2], f: [0, 1] };
 const cellKey = (cell) => ANALOGY_ATTRS.map((attr) => cell[attr]).join(':');
+const otherValue = (random, attr, ...not) => pick(random, ANALOGY_VALUES[attr].filter((value) => !not.includes(value)));
 
 export function analogyTarget(a, b, c) {
-  const out = { ...c };
-  for (const attr of ANALOGY_ATTRS) {
-    const mod = ANALOGY_MOD[attr];
-    const delta = (analogyIndex(attr, b[attr]) - analogyIndex(attr, a[attr]) + mod) % mod;
-    out[attr] = analogyValue(attr, (analogyIndex(attr, c[attr]) + delta) % mod);
-  }
-  return out;
+  return Object.fromEntries(ANALOGY_ATTRS.map((attr) => [attr, a[attr] !== b[attr] ? b[attr] : c[attr]]));
 }
 
 const randomCell = (random) => ({
@@ -460,25 +462,23 @@ export function analogyItem(random, level) {
   const hard = clamp(level, 1, 5);
   const eligible = hard >= 4 ? ANALOGY_ATTRS : ANALOGY_ATTRS.filter((attr) => attr !== 'f');
   const changed = shuffle(random, eligible).slice(0, [1, 1, 2, 2, 3][hard - 1]);
-  const delta = Object.fromEntries(ANALOGY_ATTRS.map((attr) => [attr, changed.includes(attr) ? int(random, 1, ANALOGY_MOD[attr] - 1) : 0]));
-  const apply = (cell, direction = 1) => Object.fromEntries(ANALOGY_ATTRS.map((attr) => {
-    const mod = ANALOGY_MOD[attr];
-    return [attr, analogyValue(attr, (analogyIndex(attr, cell[attr]) + direction * delta[attr] + mod * 2) % mod)];
-  }));
+  const kept = ANALOGY_ATTRS.filter((attr) => !changed.includes(attr));
   const a = randomCell(random);
-  const b = apply(a);
-  const c = randomCell(random);
-  const answer = apply(c);
-  const candidates = [];
-  // Bẫy hợp lý: quên một thay đổi, đổi ngược một thuộc tính, hoặc đổi thừa một thuộc tính không có trong A → B.
+  const b = { ...a };
+  for (const attr of changed) b[attr] = otherValue(random, attr, a[attr]);
+  const c = { ...a };
+  const noise = shuffle(random, kept.filter((attr) => attr !== 'f' || hard >= 4)).slice(0, hard >= 3 ? 2 : 1);
+  for (const attr of noise) c[attr] = otherValue(random, attr, a[attr]);
+  const answer = analogyTarget(a, b, c);
+  // Bẫy hay gặp: chép nguyên B; quên một thay đổi; đổi sang giá trị khác B; lấy lại giá trị của A ở thuộc tính nhiễu;
+  // đổi thừa một thuộc tính không có trong A → B.
+  const candidates = [{ ...b }];
   for (const attr of changed) {
     candidates.push({ ...answer, [attr]: c[attr] });
-    candidates.push({ ...answer, [attr]: apply(c, -1)[attr] });
+    if (ANALOGY_VALUES[attr].length > 2) candidates.push({ ...answer, [attr]: otherValue(random, attr, b[attr], c[attr]) });
   }
-  for (const attr of shuffle(random, ANALOGY_ATTRS)) {
-    const mod = ANALOGY_MOD[attr];
-    candidates.push({ ...answer, [attr]: analogyValue(attr, (analogyIndex(attr, answer[attr]) + 1) % mod) });
-  }
+  for (const attr of noise) candidates.push({ ...answer, [attr]: a[attr] });
+  for (const attr of kept) candidates.push({ ...answer, [attr]: otherValue(random, attr, answer[attr]) });
   const seen = new Set([cellKey(answer)]);
   const options = [answer];
   for (const candidate of shuffle(random, candidates)) {
@@ -490,6 +490,55 @@ export function analogyItem(random, level) {
   }
   const order = shuffle(random, options);
   return { problem: { kind: 'analogy', level: hard, a, b, c, options: order }, answer: order.indexOf(answer) };
+}
+
+// ---- Khác loại ----
+// 5 hình: 4 hình cùng một giá trị ở thuộc tính luật, hình còn lại khác. Thuộc tính khác hoặc cả 5 hình giống nhau,
+// hoặc chia 3 – 2 (không giá trị nào chỉ có ở một hình), nên chỉ đúng một hình "lẻ" ở bất kỳ thuộc tính nào. Câu khó:
+// luật nằm ở thuộc tính khó thấy (cỡ, kiểu tô, số lượng) trong khi hình / màu thay đổi lung tung.
+const ODD_PLANS = {
+  1: { rules: ['s', 'c'], noise: ['n', 'z'], count: 2 },
+  2: { rules: ['s', 'c', 'n'], noise: ['s', 'c', 'n', 'z'], count: 2 },
+  3: { rules: ['s', 'c', 'n', 'z'], noise: ['s', 'c', 'n', 'z'], count: 3 },
+  4: { rules: ANALOGY_ATTRS, noise: ANALOGY_ATTRS, count: 3 },
+  5: { rules: ['n', 'z', 'f'], noise: ANALOGY_ATTRS, count: 4 },
+};
+
+// Các hình "lẻ" được: 4 hình còn lại cùng một giá trị ở một thuộc tính còn hình đó khác.
+export function oddCandidates(cells) {
+  return cells.map((_, index) => index).filter((index) => ANALOGY_ATTRS.some((attr) => {
+    const rest = cells.filter((_, other) => other !== index).map((cell) => cell[attr]);
+    return rest.every((value) => value === rest[0]) && cells[index][attr] !== rest[0];
+  }));
+}
+
+export function oddoneItem(random, level) {
+  const hard = clamp(level, 1, 5);
+  const plan = ODD_PLANS[hard];
+  for (;;) {
+    const rule = pick(random, plan.rules);
+    const noisy = shuffle(random, plan.noise.filter((attr) => attr !== rule)).slice(0, plan.count);
+    const odd = int(random, 0, 4);
+    const cells = Array.from({ length: 5 }, () => ({}));
+    for (const attr of ANALOGY_ATTRS) {
+      let values;
+      if (attr === rule) {
+        const [common, other] = shuffle(random, ANALOGY_VALUES[attr]);
+        values = cells.map((_, index) => (index === odd ? other : common));
+      } else if (noisy.includes(attr)) {
+        const [x, y] = shuffle(random, ANALOGY_VALUES[attr]);
+        values = shuffle(random, [x, x, x, y, y]);
+      } else {
+        const value = attr === 'z' ? 1 : attr === 'f' ? 0 : pick(random, ANALOGY_VALUES[attr]);
+        values = cells.map(() => value);
+      }
+      cells.forEach((cell, index) => { cell[attr] = values[index]; });
+    }
+    if (new Set(cells.map(cellKey)).size < cells.length) continue;
+    const found = oddCandidates(cells);
+    if (found.length !== 1 || found[0] !== odd) continue;
+    return { problem: { kind: 'oddone', level: hard, options: cells }, answer: odd };
+  }
 }
 
 // ---- Cân hình ----
@@ -540,6 +589,205 @@ export function balanceItem(random, level) {
   for (const value of candidates) if (options.length < 4 && value > 0 && !options.includes(value)) options.push(value);
   const order = shuffle(random, options);
   return { problem: { kind: 'balance', level: hard, symbols, equations, target, options: order }, answer: order.indexOf(answer) };
+}
+
+// ---- Dãy hình ----
+// Khung 3 × 3: chấm tròn (d) và tam giác (t) đi quanh 8 ô viền (0 là góc trên trái, đi theo chiều kim đồng hồ), mũi tên
+// ở ô giữa (r) xoay từng nấc 45° (0 hướng lên, theo chiều kim đồng hồ). Mỗi vật đi đều một bước cố định mỗi khung; cho 4
+// khung, chọn khung thứ 5. Vật nào không có trong đề thì null.
+const RING = 8;
+const FIGSEQ_KEYS = ['d', 't', 'r'];
+const FIGSEQ_STEPS = [1, 2, 3, -1, -2, -3];
+const FIGSEQ_PLANS = {
+  1: { d: [1, 2] },
+  2: { d: [1, 2, 3, -1, -2] },
+  3: { d: FIGSEQ_STEPS, r: [1, 2, -1, -2] },
+  4: { d: FIGSEQ_STEPS, t: FIGSEQ_STEPS },
+  5: { d: FIGSEQ_STEPS, t: FIGSEQ_STEPS, r: FIGSEQ_STEPS },
+};
+const ring = (value) => ((value % RING) + RING) % RING;
+const frameKey = (frame) => FIGSEQ_KEYS.map((key) => frame[key] ?? '-').join(',');
+const frameClash = (frame) => frame.d !== null && frame.d === frame.t;
+
+export function figseqItem(random, level) {
+  const hard = clamp(level, 1, 5);
+  const plan = FIGSEQ_PLANS[hard];
+  for (;;) {
+    const steps = {};
+    const starts = {};
+    for (const key of FIGSEQ_KEYS) {
+      if (!plan[key]) continue;
+      steps[key] = pick(random, plan[key]);
+      starts[key] = int(random, 0, RING - 1);
+    }
+    // Chấm và tam giác đi khác nhịp (cùng nhịp thì trông như một vật), không bao giờ chung ô.
+    if (steps.t !== undefined && steps.t === steps.d) continue;
+    const frameAt = (index) => Object.fromEntries(FIGSEQ_KEYS.map((key) => [key, steps[key] === undefined ? null : ring(starts[key] + steps[key] * index)]));
+    const frames = [0, 1, 2, 3, 4].map(frameAt);
+    if (frames.some(frameClash)) continue;
+    const answer = frames.pop();
+    const last = frames.at(-1);
+    // Bẫy: một vật lệch một ô / một nấc, một vật đứng yên, một vật đi ngược, đổi chỗ chấm và tam giác, cả khung đứng yên.
+    const candidates = [{ ...last }];
+    for (const key of FIGSEQ_KEYS) {
+      if (answer[key] === null) continue;
+      candidates.push(
+        { ...answer, [key]: ring(answer[key] + 1) },
+        { ...answer, [key]: ring(answer[key] - 1) },
+        { ...answer, [key]: last[key] },
+        { ...answer, [key]: ring(last[key] - steps[key]) },
+      );
+    }
+    if (answer.t !== null) candidates.push({ ...answer, d: answer.t, t: answer.d });
+    const seen = new Set([frameKey(answer)]);
+    const options = [answer];
+    for (const candidate of shuffle(random, candidates)) {
+      const key = frameKey(candidate);
+      if (options.length < 4 && !seen.has(key) && !frameClash(candidate)) {
+        seen.add(key);
+        options.push(candidate);
+      }
+    }
+    if (options.length < 4) continue;
+    const order = shuffle(random, options);
+    return { problem: { kind: 'figseq', level: hard, frames, options: order }, answer: order.indexOf(answer) };
+  }
+}
+
+// ---- Số trong hình ----
+// Mỗi tam giác có 3 số ở đỉnh (trên a, dưới trái b, dưới phải c) và một số ở giữa = phép(a, b, c). Hai tam giác đầu đủ
+// số, tam giác thứ ba thiếu số giữa. Như Bảng số: mọi phép khớp hai tam giác đầu đều phải cho cùng một đáp án.
+export const NUMFIG_RULES = Object.freeze({
+  sum: (a, b, c) => a + b + c,
+  double: (a, b, c) => (a + b + c) * 2,
+  bcMinusA: (a, b, c) => b + c - a,
+  abPlusC: (a, b, c) => a * b + c,
+  abMinusC: (a, b, c) => a * b - c,
+  bcPlusA: (a, b, c) => b * c + a,
+  sumTimesA: (a, b, c) => (b + c) * a,
+  diffTimesA: (a, b, c) => (b - c) * a,
+  product: (a, b, c) => a * b * c,
+  squarePlus: (a, b, c) => a * a + b * c,
+});
+const NUMFIG_LEVELS = {
+  1: ['sum'],
+  2: ['sum', 'bcMinusA'],
+  3: ['double', 'abPlusC', 'bcPlusA'],
+  4: ['sumTimesA', 'abMinusC', 'diffTimesA'],
+  5: ['product', 'squarePlus', 'diffTimesA', 'sumTimesA'],
+};
+
+export function numfigItem(random, level) {
+  const hard = clamp(level, 1, 5);
+  for (;;) {
+    const name = pick(random, NUMFIG_LEVELS[hard]);
+    const rule = NUMFIG_RULES[name];
+    const max = name === 'product' ? 6 : 9;
+    const figures = [];
+    for (let index = 0; index < 3; index += 1) {
+      const a = int(random, 2, max);
+      let b = int(random, 2, max);
+      let c = int(random, 1, max);
+      if (name === 'diffTimesA' && b <= c) [b, c] = [c + 1, b];
+      figures.push([a, b, c, rule(a, b, c)]);
+    }
+    if (figures.some((figure) => figure[3] < 0 || figure[3] > 999)) continue;
+    if (new Set(figures.map((figure) => figure.join())).size < 3) continue;
+    const [a3, b3, c3, answer] = figures[2];
+    const fits = Object.values(NUMFIG_RULES).filter((other) => figures.slice(0, 2).every(([a, b, c, d]) => other(a, b, c) === d));
+    if (fits.some((other) => other(a3, b3, c3) !== answer)) continue;
+    // Phương án sai: kết quả các phép khác trên tam giác thứ ba (bẫy hay gặp), rồi ±1, ±2, ±a.
+    const traps = Object.values(NUMFIG_RULES).map((other) => other(a3, b3, c3));
+    const options = [answer];
+    for (const value of [...shuffle(random, traps), ...shuffle(random, [answer + 1, answer - 1, answer + 2, answer - 2, answer + a3, answer - a3])]) {
+      if (options.length < 4 && value >= 0 && !options.includes(value)) options.push(value);
+    }
+    if (options.length < 4) continue;
+    const order = shuffle(random, options);
+    return { problem: { kind: 'numfig', level: hard, figures: [figures[0], figures[1], figures[2].slice(0, 3)], options: order }, answer: order.indexOf(answer) };
+  }
+}
+
+// ---- Mã chữ ----
+// Từ 4 chữ cái (A–Z) mã hóa theo một luật: dời mỗi chữ theo độ dời có quy luật (cùng một bậc, xen kẽ hai bậc, hoặc tăng
+// đều theo vị trí), có thể đảo ngược thứ tự trước khi dời. Không dời qua Z hay trước A (không vòng). Đề chọn ví dụ sao
+// cho mọi cách hiểu có quy luật (giữ thứ tự / đảo ngược) đều cho cùng một đáp án.
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+export const CODE_LENGTH = 4;
+const letterIndex = (letter) => LETTERS.indexOf(letter);
+
+// Độ dời có quy luật: bằng nhau, xen kẽ hai giá trị, hoặc cấp số cộng.
+export function codePattern(offsets) {
+  const alternating = offsets.every((value, index) => value === offsets[index % 2]);
+  const arithmetic = offsets.every((value, index) => index === 0 || value - offsets[index - 1] === offsets[1] - offsets[0]);
+  return alternating || arithmetic;
+}
+
+// Các cách hiểu ví dụ from → to: giữ thứ tự hoặc đảo ngược rồi dời theo độ dời có quy luật.
+export function codeReadings(from, to) {
+  const out = [];
+  for (const reverse of [false, true]) {
+    const source = reverse ? [...from].reverse() : [...from];
+    const offsets = source.map((letter, index) => letterIndex(to[index]) - letterIndex(letter));
+    if (codePattern(offsets)) out.push({ reverse, offsets });
+  }
+  return out;
+}
+
+export function codeApply(word, { reverse, offsets }) {
+  const source = reverse ? [...word].reverse() : [...word];
+  const out = source.map((letter, index) => LETTERS[letterIndex(letter) + offsets[index]]);
+  return out.every(Boolean) ? out.join('') : null;
+}
+
+function codeRule(random, level) {
+  const constant = (value) => Array(CODE_LENGTH).fill(value);
+  const alternating = () => {
+    const [a, b] = shuffle(random, [-3, -2, -1, 1, 2, 3]);
+    return Array.from({ length: CODE_LENGTH }, (_, index) => (index % 2 ? b : a));
+  };
+  const arithmetic = () => {
+    const start = int(random, -2, 2);
+    const step = pick(random, [1, 2, -1]);
+    return Array.from({ length: CODE_LENGTH }, (_, index) => start + step * index);
+  };
+  if (level <= 1) return { reverse: false, offsets: constant(pick(random, [1, 2])) };
+  if (level === 2) return { reverse: false, offsets: constant(pick(random, [1, 2, 3, -1, -2])) };
+  if (level === 3) return random() < 0.5 ? { reverse: true, offsets: constant(pick(random, [0, 1, -1])) } : { reverse: false, offsets: alternating() };
+  if (level === 4) return { reverse: random() < 0.5, offsets: random() < 0.5 ? alternating() : arithmetic() };
+  return { reverse: true, offsets: random() < 0.5 ? alternating() : arithmetic() };
+}
+
+export function codeItem(random, level) {
+  const hard = clamp(level, 1, 5);
+  const word = () => shuffle(random, [...LETTERS]).slice(0, CODE_LENGTH).join('');
+  for (;;) {
+    const rule = codeRule(random, hard);
+    if (rule.offsets.every((value) => value === 0) && !rule.reverse) continue;
+    const from = word();
+    const target = word();
+    const coded = codeApply(from, rule);
+    const answer = codeApply(target, rule);
+    if (!coded || !answer || coded === from || answer === target) continue;
+    // Mọi cách hiểu có quy luật của ví dụ phải cho cùng đáp án.
+    const readings = codeReadings(from, coded);
+    if (!readings.length || readings.some((reading) => codeApply(target, reading) !== answer)) continue;
+    // Bẫy: quên / thừa bước đảo ngược, dời thêm hoặc bớt một bậc, dời ngược chiều, lệch một chữ ở cuối.
+    const tweak = (offsets) => codeApply(target, { reverse: rule.reverse, offsets });
+    const candidates = [
+      codeApply(target, { ...rule, reverse: !rule.reverse }),
+      tweak(rule.offsets.map((value) => value + 1)),
+      tweak(rule.offsets.map((value) => value - 1)),
+      tweak(rule.offsets.map((value) => -value)),
+      tweak(rule.offsets.map((value, index) => (index === CODE_LENGTH - 1 ? value + 1 : value))),
+      tweak(rule.offsets.map((value, index) => (index === 0 ? value - 1 : value))),
+    ];
+    const options = [answer];
+    for (const value of shuffle(random, candidates)) if (options.length < 4 && value && !options.includes(value)) options.push(value);
+    if (options.length < 4) continue;
+    const order = shuffle(random, options);
+    return { problem: { kind: 'code', level: hard, word: from, coded, target, options: order }, answer: order.indexOf(answer) };
+  }
 }
 
 // ---- Tính nhẩm ----
@@ -661,23 +909,33 @@ function stroopItem(random, index) {
 // ---- Thứ tự câu: 80 % câu khó ----
 // Đố hình / Đố số 10 câu: 2 câu dễ mở đầu rồi 8 câu khó tăng dần.
 const QUIZ_LEVELS = [1, 2, 3, 3, 4, 4, 4, 5, 5, 5];
-// Test IQ 30 câu: 6 câu dễ (mỗi loại một câu) rồi 24 câu khó, mỗi loại 4 câu, khó dần.
+// Đề hôm nay: mỗi trò 5 loại câu, mỗi loại 2 câu, thứ tự đổi theo ngày; 2 câu dễ mở đầu lấy từ loại có mức dễ (xoay
+// hình không có câu dễ thật sự).
+export const DAILY_KINDS = Object.freeze({
+  matrix: Object.freeze(['matrix', 'rotation', 'oddone', 'figseq', 'analogy']),
+  series: Object.freeze(['series', 'numgrid', 'numfig', 'code', 'balance']),
+});
+const DAILY_EASY = { matrix: ['matrix', 'oddone', 'figseq', 'analogy'], series: ['series', 'numgrid', 'numfig', 'code', 'balance'] };
+// Test IQ 30 câu: 10 loại × 3 câu; 6 câu dễ mở đầu rồi 24 câu khó, khó dần, các loại xen nhau.
 const IQ_PLAN = [
-  ['matrix', 1], ['analogy', 1], ['series', 1], ['balance', 2], ['numgrid', 2], ['rotation', 2],
-  ['matrix', 3], ['series', 3], ['analogy', 3], ['balance', 3], ['rotation', 3], ['numgrid', 3],
-  ['analogy', 4], ['matrix', 4], ['balance', 4], ['series', 4], ['numgrid', 4], ['rotation', 4],
-  ['balance', 4], ['rotation', 4], ['matrix', 4], ['numgrid', 4], ['analogy', 4], ['series', 4],
-  ['matrix', 5], ['numgrid', 5], ['series', 5], ['rotation', 5], ['analogy', 5], ['balance', 5],
+  ['matrix', 1], ['oddone', 1], ['series', 1], ['figseq', 2], ['analogy', 2], ['code', 2],
+  ['rotation', 3], ['numgrid', 3], ['balance', 3], ['numfig', 3], ['matrix', 3], ['oddone', 3],
+  ['series', 4], ['figseq', 4], ['analogy', 4], ['code', 4], ['rotation', 4], ['numgrid', 4],
+  ['balance', 4], ['numfig', 4], ['matrix', 5], ['oddone', 5], ['series', 5], ['figseq', 5],
+  ['analogy', 5], ['code', 5], ['rotation', 5], ['numgrid', 5], ['balance', 5], ['numfig', 5],
 ];
-const MAKERS = { matrix: matrixItem, rotation: rotationItem, series: seriesItem, numgrid: numgridItem, analogy: analogyItem, balance: balanceItem };
-// Đấu trí / Đố vui dùng cả 6 loại để người chơi gặp nhiều kiểu suy luận hơn.
+const MAKERS = {
+  matrix: matrixItem, rotation: rotationItem, series: seriesItem, numgrid: numgridItem, analogy: analogyItem, balance: balanceItem,
+  oddone: oddoneItem, figseq: figseqItem, numfig: numfigItem, code: codeItem,
+};
+// Đấu trí / Đố vui dùng cả 10 loại để người chơi gặp nhiều kiểu suy luận hơn.
 const QUIZ_ROOM_PLAN = [
-  ['matrix', 1], ['series', 2], ['analogy', 3], ['balance', 3], ['rotation', 3], ['numgrid', 3],
-  ['matrix', 4], ['series', 4], ['analogy', 4], ['balance', 4], ['rotation', 5], ['numgrid', 5],
+  ['matrix', 1], ['oddone', 2], ['series', 3], ['figseq', 3], ['analogy', 3], ['numfig', 3],
+  ['code', 4], ['balance', 4], ['rotation', 4], ['numgrid', 4], ['matrix', 5], ['oddone', 5],
 ];
 const DUEL_PLAN = [
-  ['matrix', 2], ['series', 2], ['analogy', 3], ['balance', 3], ['rotation', 3],
-  ['numgrid', 3], ['matrix', 4], ['series', 4], ['rotation', 5], ['numgrid', 5],
+  ['oddone', 2], ['series', 2], ['matrix', 3], ['figseq', 3], ['analogy', 3],
+  ['numfig', 3], ['code', 4], ['balance', 4], ['rotation', 5], ['numgrid', 5],
 ];
 
 // ---- Dựng đề theo seed ----
@@ -696,12 +954,12 @@ export function buildPuzzle(game, seed) {
     return { problem: { game, sequence, start: BELL_START, reverse }, answers: sequence };
   }
   if (game === 'matrix' || game === 'series') {
-    // Đố hình: ma trận xen xoay hình; Đố số: dãy số xen bảng số (câu dễ đầu tiên luôn là ma trận / dãy số).
-    const kinds = game === 'matrix' ? ['matrix', 'rotation'] : ['series', 'numgrid'];
-    const items = QUIZ_LEVELS.map((level, index) => {
-      const kind = index === 0 || (level < HARD_LEVEL && kinds[1] === 'rotation') ? kinds[0] : kinds[index % 2];
-      return MAKERS[kind](random, level);
-    });
+    // Mỗi loại 2 câu: 2 câu dễ đầu từ hai loại có mức dễ, 8 câu khó là phần còn lại xáo theo ngày.
+    const easy = shuffle(random, DAILY_EASY[game]).slice(0, 2);
+    const rest = [...DAILY_KINDS[game], ...DAILY_KINDS[game]];
+    for (const kind of easy) rest.splice(rest.indexOf(kind), 1);
+    const plan = [...easy, ...shuffle(random, rest)];
+    const items = QUIZ_LEVELS.map((level, index) => MAKERS[plan[index]](random, level));
     return { problem: { game, items: items.map((item) => item.problem) }, answers: items.map((item) => item.answer) };
   }
   if (game === 'math' || game === 'stroop') {

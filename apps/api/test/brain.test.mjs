@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createAccountStore } from '@chanh-dien/accounts';
 import { createSessionToken, internalKey } from '@chanh-dien/session-token';
 import { createBrainStore } from '../brain.mjs';
-import { bellReverse, BELL_START, BRAIN_GAMES, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, DUEL_ITEMS, gradePuzzle, HARD_LEVEL, HARD_SHARE, IQ_ITEMS, IQ_KINDS, IQ_PERCENT_MIN, IQ_PRIOR, IQ_SAMPLE_MIN, iqIndex, NUMGRID_RULES, percentileOf, QUIZ_ITEMS, SPEED_ITEMS } from '../brain-puzzles.mjs';
+import { bellReverse, BELL_START, BRAIN_GAMES, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, DAILY_KINDS, DUEL_ITEMS, gradePuzzle, HARD_LEVEL, HARD_SHARE, IQ_ITEMS, IQ_KINDS, IQ_PER_KIND, IQ_PERCENT_MIN, IQ_PRIOR, IQ_SAMPLE_MIN, iqIndex, NUMFIG_RULES, NUMGRID_RULES, percentileOf, QUIZ_ITEMS, SPEED_ITEMS } from '../brain-puzzles.mjs';
 import { handleApiRequest } from '../server.mjs';
 
 const SECRET = 'test-secret-with-at-least-thirty-two-characters';
@@ -85,15 +85,57 @@ function turnsOf(shape) {
   return { key, out };
 }
 
-// Tương quan hình: suy độ dịch từng thuộc tính chỉ từ A → B rồi áp vào C (không gọi hàm của bộ sinh).
+const ATTRS5 = ['s', 'c', 'n', 'z', 'f'];
+
+// Tương quan hình: thuộc tính nào đổi từ A sang B thì C phải giống A ở thuộc tính đó (đọc được "đổi X thành Y" mà không
+// cần thứ tự ẩn); đáp án là C với các thuộc tính đó lấy giá trị của B. Trả null nếu đề vi phạm điều kiện.
 function analogyAnswer(item) {
-  const mod = { s: 4, c: 4, n: 3, z: 3, f: 2 };
-  const indexOf = (attr, value) => (attr === 'n' ? value - 1 : value);
-  const valueOf = (attr, value) => (attr === 'n' ? value + 1 : value);
-  return Object.fromEntries(Object.keys(mod).map((attr) => {
-    const delta = (indexOf(attr, item.b[attr]) - indexOf(attr, item.a[attr]) + mod[attr]) % mod[attr];
-    return [attr, valueOf(attr, (indexOf(attr, item.c[attr]) + delta) % mod[attr])];
-  }));
+  const out = {};
+  for (const attr of ATTRS5) {
+    if (item.a[attr] !== item.b[attr]) {
+      if (item.c[attr] !== item.a[attr]) return null;
+      out[attr] = item.b[attr];
+    } else out[attr] = item.c[attr];
+  }
+  return out;
+}
+
+// Khác loại: hình i "lẻ" nếu 4 hình còn lại cùng một giá trị ở một thuộc tính còn i khác.
+const oddOnes = (cells) => cells.map((_, index) => index).filter((index) => ATTRS5.some((attr) => {
+  const rest = cells.filter((_, other) => other !== index).map((cell) => cell[attr]);
+  return new Set(rest).size === 1 && cells[index][attr] !== rest[0];
+}));
+
+// Dãy hình: mỗi vật đi đều một bước (mod 8) qua 4 khung; khung kế tiếp suy từ bước đó. null nếu bước không đều.
+function figseqNext(frames) {
+  const out = {};
+  for (const key of ['d', 't', 'r']) {
+    const values = frames.map((frame) => frame[key]);
+    if (values.every((value) => value === null)) {
+      out[key] = null;
+      continue;
+    }
+    const step = (values[1] - values[0] + 8) % 8;
+    if (!values.every((value, index) => index === 0 || (value - values[index - 1] + 8) % 8 === step)) return null;
+    out[key] = (values.at(-1) + step) % 8;
+  }
+  return out;
+}
+
+// Mã chữ: cách hiểu giữ thứ tự / đảo ngược, độ dời từng vị trí phải có quy luật (xen kẽ hoặc cấp số cộng).
+function codeAnswers(item) {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const answers = new Set();
+  for (const reverse of [false, true]) {
+    const order = (word) => (reverse ? [...word].reverse() : [...word]);
+    const offsets = order(item.word).map((letter, index) => abc.indexOf(item.coded[index]) - abc.indexOf(letter));
+    const alternating = offsets.every((value, index) => value === offsets[index % 2]);
+    const arithmetic = offsets.every((value, index) => index === 0 || value - offsets[index - 1] === offsets[1] - offsets[0]);
+    if (!alternating && !arithmetic) continue;
+    const letters = order(item.target).map((letter, index) => abc[abc.indexOf(letter) + offsets[index]]);
+    answers.add(letters.every(Boolean) ? letters.join('') : null);
+  }
+  return answers;
 }
 
 // Cân hình: vét mọi trọng lượng nguyên dương 1–12; đề hợp lý phải có đúng một bộ nghiệm và một giá trị đích.
@@ -124,12 +166,12 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
     assert.notDeepEqual(buildPuzzle(game, 12345).problem, buildPuzzle(game, 54321).problem, game);
   }
   for (let seed = 1; seed <= 300; seed += 1) {
-    for (const game of ['iq', 'matrix', 'series']) {
+    for (const game of ['iq', 'matrix', 'series', 'duel']) {
       const { problem, answers } = buildPuzzle(game, seed * 104729);
       problem.items.forEach((item, index) => {
         const where = `${game} seed ${seed} câu ${index} (${item.kind})`;
         assert.equal(new Set(item.options.map((option) => JSON.stringify(option))).size, item.options.length, where);
-        assert.equal(item.options.length, item.kind === 'matrix' ? 6 : 4, where);
+        assert.equal(item.options.length, item.kind === 'matrix' ? 6 : item.kind === 'oddone' ? 5 : 4, where);
         assert.ok(!('answer' in item), 'đề gửi trình duyệt không có đáp án');
         if (item.kind === 'matrix') {
           const valid = item.options.map((option) => matrixValid(item.cells, option));
@@ -154,9 +196,37 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
         }
         if (item.kind === 'analogy') {
           const expected = analogyAnswer(item);
-          const expectedKey = JSON.stringify(expected);
-          assert.equal(item.options.filter((option) => JSON.stringify(option) === expectedKey).length, 1, `${where}: đúng một hình áp dụng cùng biến đổi`);
-          assert.equal(JSON.stringify(item.options[answers[index]]), expectedKey, where);
+          assert.ok(expected, `${where}: C giống A ở mọi thuộc tính A → B có đổi`);
+          assert.notDeepEqual(item.c, item.a, `${where}: C khác A`);
+          const expectedKey = JSON.stringify(ATTRS5.map((attr) => expected[attr]));
+          const keys = item.options.map((option) => JSON.stringify(ATTRS5.map((attr) => option[attr])));
+          assert.equal(keys.filter((key) => key === expectedKey).length, 1, `${where}: đúng một hình áp dụng cùng biến đổi`);
+          assert.equal(keys[answers[index]], expectedKey, where);
+        }
+        if (item.kind === 'oddone') {
+          assert.deepEqual(oddOnes(item.options), [answers[index]], `${where}: đúng một hình khác loại`);
+        }
+        if (item.kind === 'figseq') {
+          const next = figseqNext(item.frames);
+          assert.ok(next, `${where}: mỗi vật đi đều một bước`);
+          const keyOf = (frame) => ['d', 't', 'r'].map((key) => frame[key]).join();
+          const keys = item.options.map(keyOf);
+          assert.equal(keys.filter((key) => key === keyOf(next)).length, 1, `${where}: đúng một khung kế tiếp`);
+          assert.equal(keys[answers[index]], keyOf(next), where);
+          for (const frame of [...item.frames, ...item.options]) assert.ok(frame.d === null || frame.d !== frame.t, `${where}: chấm và tam giác không chung ô`);
+        }
+        if (item.kind === 'numfig') {
+          const [a, b, c] = item.figures[2];
+          const fits = Object.values(NUMFIG_RULES).filter((rule) => item.figures.slice(0, 2).every(([x, y, z, d]) => rule(x, y, z) === d)).map((rule) => rule(a, b, c));
+          assert.ok(fits.length >= 1, `${where}: có phép khớp hai tam giác đầu`);
+          assert.ok(fits.every((value) => value === item.options[answers[index]]), `${where}: mọi cách hiểu cùng một đáp án`);
+          assert.equal(item.options.filter((value) => value === item.options[answers[index]]).length, 1, where);
+        }
+        if (item.kind === 'code') {
+          const found = codeAnswers(item);
+          assert.equal(found.size, 1, `${where}: mọi cách hiểu có quy luật cùng một đáp án`);
+          assert.equal([...found][0], item.options[answers[index]], where);
+          assert.ok([item.word, item.coded, item.target, ...item.options].every((word) => /^[A-Z]{4}$/.test(word)), `${where}: chữ A–Z`);
         }
         if (item.kind === 'balance') {
           const solutions = balanceSolutions(item);
@@ -179,19 +249,24 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
   }
 });
 
-test('trí tuệ: 80 % câu khó — Test IQ 24 / 30, Đố hình / Đố số 8 / 10, Tính nhẩm / Màu mực 4 / 5; đủ loại câu', () => {
+test('trí tuệ: 80 % câu khó — Test IQ 24 / 30 (10 loại × 3 câu), Đố hình / Đố số 8 / 10 (5 loại × 2 câu), Tính nhẩm / Màu mực 4 / 5', () => {
   const hard = (items) => items.filter((item) => item.level >= HARD_LEVEL).length;
   for (const seed of [1, 99, 4242]) {
     const iq = buildPuzzle('iq', seed).problem.items;
     assert.equal(iq.length, IQ_ITEMS);
     assert.equal(hard(iq), IQ_ITEMS * HARD_SHARE);
-    for (const kind of IQ_KINDS) assert.equal(iq.filter((item) => item.kind === kind).length, 5, kind);
-    for (const [game, kinds] of [['matrix', ['matrix', 'rotation']], ['series', ['series', 'numgrid']]]) {
+    assert.equal(IQ_KINDS.length * IQ_PER_KIND, IQ_ITEMS);
+    for (const kind of IQ_KINDS) assert.equal(iq.filter((item) => item.kind === kind).length, IQ_PER_KIND, kind);
+    for (const game of ['matrix', 'series']) {
       const items = buildPuzzle(game, seed).problem.items;
       assert.equal(items.length, QUIZ_ITEMS);
       assert.equal(hard(items), QUIZ_ITEMS * HARD_SHARE, game);
-      assert.deepEqual([...new Set(items.map((item) => item.kind))].sort(), [...kinds].sort(), game);
+      for (const kind of DAILY_KINDS[game]) assert.equal(items.filter((item) => item.kind === kind).length, 2, `${game}: mỗi loại 2 câu (${kind})`);
+      assert.notEqual(items[0].kind === 'rotation' || items[1].kind === 'rotation', true, 'câu dễ không phải xoay hình');
     }
+    const duel = buildPuzzle('duel', seed).problem.items;
+    assert.deepEqual([duel.length, hard(duel)], [DUEL_ITEMS, 8]);
+    assert.deepEqual([...new Set(duel.map((item) => item.kind))].sort(), [...IQ_KINDS].sort(), 'Đấu trí đủ 10 loại');
     for (const game of ['math', 'stroop']) assert.equal(hard(buildPuzzle(game, seed).problem.items), SPEED_ITEMS * HARD_SHARE, game);
   }
   // Dãy số / tính nhẩm có nhiều kiểu câu khó: đếm số "dạng" khác nhau qua nhiều đề.
@@ -222,7 +297,7 @@ test('trí tuệ: chấm điểm từng trò, lượt gõ ngược của chuông
   assert.equal(gradePuzzle('stroop', seed, buildPuzzle('stroop', seed).answers.slice(0, 30), 3_000).code, 'TOO_FAST');
   const iq = buildPuzzle('iq', seed).answers;
   const graded = gradePuzzle('iq', seed, iq, 300_000);
-  assert.deepEqual([graded.points, graded.byKind], [30, { matrix: 5, rotation: 5, series: 5, numgrid: 5, analogy: 5, balance: 5 }]);
+  assert.deepEqual([graded.points, graded.byKind], [30, Object.fromEntries(IQ_KINDS.map((kind) => [kind, IQ_PER_KIND]))]);
   assert.equal(gradePuzzle('series', seed, [9], 10_000).code, 'INVALID');
   assert.equal(gradePuzzle('series', seed, 'x', 10_000).code, 'INVALID');
 });
