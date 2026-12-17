@@ -5,7 +5,7 @@ import { createCommunityProjectStore } from '@chanh-dien/community-project';
 import {
   RPS_STALE_MS, rpsPrize,
   BOT_PLOT_LIMIT, botAccountId, CHORE_REWARD_COINS, cleanGraveName, GRAVE_COUNT, GRAVE_PRICE, GRAVE_TTL_MS, CHORE_REWARD_DAILY_LIMIT, createGardenStore, FRUITS_PER_CROP,
-  FRUIT_KEEP_MS, gardenDay, PLANTS, PLOT_COUNT, STARTING_COINS, WATER_INTERVAL_MS, WILT_AFTER_MS,
+  FRUIT_KEEP_MS, gardenDay, PLANTS, PLOT_COUNT, STARTING_COINS, WATER_INTERVAL_MS, WELCOME_GIFT_DAILY_COINS, WELCOME_GIFT_DAYS, WILT_AFTER_MS,
 } from '../src/index.mjs';
 
 function setup() {
@@ -22,6 +22,62 @@ test('ngày tưới theo múi giờ server, không theo giờ UTC', () => {
   // 03:00 UTC ngày 4/11 vẫn là tối 3/11 ở California.
   assert.equal(gardenDay(Date.parse('2026-11-04T03:00:00Z'), 'America/Los_Angeles'), '2026-11-03');
   assert.equal(gardenDay(Date.parse('2026-11-04T03:00:00Z'), 'Asia/Ho_Chi_Minh'), '2026-11-04');
+});
+
+test('quà chào mừng: 500 xu mỗi ngày có vào, đủ 4 ngày (không cần liền nhau); tài khoản cũ lẫn mới; bot không nhận', () => {
+  const { accounts, garden, user, act, now, tick } = setup();
+  const DAY = 24 * 60 * 60 * 1_000;
+  assert.deepEqual([WELCOME_GIFT_DAILY_COINS, WELCOME_GIFT_DAYS], [500, 4]);
+  const db = accounts.database;
+  const flag = (id) => ({ ...db.prepare('SELECT welcome_parts AS parts, welcome_day AS day, welcome_at AS at FROM coin_wallets WHERE account_id = ?').get(id) });
+  // Tài khoản cũ đã có ví và đã tiêu xu trước khi có quà.
+  const old = user('an_lac');
+  act(old, 'buy', { plantType: 'apple', quantity: 1 });
+  const before = garden.me(old).coins;
+  assert.deepEqual(flag(old), { parts: 0, day: null, at: null });
+  tick(60_000);
+  const first = garden.welcomeGift(old);
+  assert.deepEqual(first, { granted: true, coins: 500, part: 1, days: 4, at: now() });
+  assert.equal(garden.me(old).coins, before + 500);
+  const { amount, balanceAfter, kind, plantType, quantity } = garden.history(old)[0];
+  assert.deepEqual({ amount, balanceAfter, kind, plantType, quantity }, { amount: 500, balanceAfter: before + 500, kind: 'grant', plantType: 'welcome', quantity: 1 });
+  assert.deepEqual(flag(old), { parts: 1, day: gardenDay(now(), 'America/Los_Angeles'), at: first.at });
+  // Cùng ngày (tải lại, tab khác): không tặng thêm, vẫn trả phần đã nhận.
+  tick(60_000);
+  assert.deepEqual(garden.welcomeGift(old), { ...first, granted: false });
+  assert.equal(garden.me(old).coins, before + 500);
+  // Hôm sau phần 2; bỏ hai ngày rồi vào lại vẫn nhận phần 3 (không mất phần), rồi phần 4.
+  tick(DAY);
+  assert.deepEqual([garden.welcomeGift(old).granted, garden.welcomeGift(old).part], [true, 2]);
+  tick(3 * DAY);
+  assert.equal(garden.welcomeGift(old).part, 3);
+  tick(DAY);
+  const last = garden.welcomeGift(old);
+  assert.deepEqual([last.granted, last.part], [true, 4]);
+  assert.equal(garden.me(old).coins, before + 2_000);
+  // Đủ 4 phần thì thôi.
+  tick(DAY);
+  assert.deepEqual(garden.welcomeGift(old), { ...last, granted: false });
+  assert.equal(garden.me(old).coins, before + 2_000);
+  assert.deepEqual(garden.history(old).filter((row) => row.plantType === 'welcome').map((row) => row.quantity), [4, 3, 2, 1]);
+  // Tài khoản mới chưa có ví: ví tạo với xu khởi đầu rồi cộng phần ngày 1.
+  const fresh = user('binh_an');
+  assert.equal(garden.welcomeGift(fresh).granted, true);
+  assert.equal(garden.me(fresh).coins, STARTING_COINS + 500);
+  assert.deepEqual(garden.history(fresh).map((row) => [row.kind, row.plantType, row.amount]), [['grant', 'welcome', 500], ['grant', null, STARTING_COINS]]);
+  // Qua nửa đêm theo giờ vườn (không phải 24 giờ) là ngày mới.
+  const midnight = Date.parse('2026-11-11T08:00:00Z');
+  tick(midnight - 1 - now());
+  const third = user('chanh_niem');
+  assert.equal(garden.welcomeGift(third).part, 1);
+  tick(2);
+  assert.equal(garden.welcomeGift(third).part, 2);
+  // Bot vườn và mã không có tài khoản không nhận, không tạo ví.
+  garden.botTask('Minh Tâm');
+  assert.equal(garden.welcomeGift(botAccountId('Minh Tâm')), null);
+  assert.equal(garden.welcomeGift('khong-co'), null);
+  assert.equal(garden.welcomeGift(null), null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM coin_transactions WHERE plant_type = 'welcome'").get().n, 4 + 1 + 2);
 });
 
 test('ví mới có xu khởi đầu; mua hạt trừ xu, không đủ xu thì từ chối và không đổi gì', () => {
@@ -531,10 +587,11 @@ test('nâng cấp từ vườn 10 luống: giữ vụ cũ, mở thêm luống 11
     ALTER TABLE garden_plots_old RENAME TO garden_plots;
     PRAGMA foreign_keys = ON;`);
   // Lùi về phiên bản ngay trước bản mở rộng 50 luống (sau nó còn bản thêm Khu tưởng niệm, hai bản Linh thú, bản Oẳn Tù Tì,
-  // bản tiêu xu trong phòng, bản Tiến lên, mốc ra quả, Phước Điền và hàng xóm Phước Điền). Bỏ cột mới để mô phỏng đúng cơ
-  // sở dữ liệu cũ.
+  // bản tiêu xu trong phòng, bản Tiến lên, mốc ra quả, Phước Điền, hàng xóm Phước Điền và cờ quà chào mừng). Bỏ cột mới để
+  // mô phỏng đúng cơ sở dữ liệu cũ.
   db.exec('ALTER TABLE crop_cycles DROP COLUMN fruiting_at;');
-  db.prepare("UPDATE garden_meta SET value = CAST(value - 10 AS TEXT) WHERE key = 'schema_version'").run();
+  for (const column of ['welcome_parts', 'welcome_day', 'welcome_at']) db.exec(`ALTER TABLE coin_wallets DROP COLUMN ${column};`);
+  db.prepare("UPDATE garden_meta SET value = CAST(value - 11 AS TEXT) WHERE key = 'schema_version'").run();
   assert.throws(() => db.prepare('INSERT INTO garden_plots (id, created_at) VALUES (11, 1)').run());
   const upgraded = createGardenStore({ db, now, timeZone: 'America/Los_Angeles' });
   assert.equal(upgraded.plot(3).crop.ownerName, 'an_lac');
@@ -555,9 +612,11 @@ test('nâng cấp cây cũ đã ra quả: suy ra đúng mốc lần tưới th�
   }
   const ripenedAt = now();
   const db = accounts.database;
-  // Lùi về trước bản mốc ra quả (sau nó còn hai bản Phước Điền, chạy lại được vì chỉ dựng lại bảng giao dịch + tạo bảng mới).
+  // Lùi về trước bản mốc ra quả (sau nó còn hai bản Phước Điền, chạy lại được vì chỉ dựng lại bảng giao dịch + tạo bảng mới,
+  // và bản cờ quà chào mừng: bỏ cột để thêm lại).
   db.exec('ALTER TABLE crop_cycles DROP COLUMN fruiting_at;');
-  db.prepare("UPDATE garden_meta SET value = CAST(value - 3 AS TEXT) WHERE key = 'schema_version'").run();
+  for (const column of ['welcome_parts', 'welcome_day', 'welcome_at']) db.exec(`ALTER TABLE coin_wallets DROP COLUMN ${column};`);
+  db.prepare("UPDATE garden_meta SET value = CAST(value - 4 AS TEXT) WHERE key = 'schema_version'").run();
   const upgraded = createGardenStore({ db, now, timeZone: 'America/Los_Angeles' });
   assert.equal(db.prepare('SELECT fruiting_at AS fruitingAt FROM crop_cycles WHERE plot_id = 6').get().fruitingAt, ripenedAt);
   tick(FRUIT_KEEP_MS - 1);

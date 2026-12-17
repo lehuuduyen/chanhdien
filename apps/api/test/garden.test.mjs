@@ -99,7 +99,30 @@ test('vườn: thao tác cần khóa idempotency, cùng origin; số liệu do s
   assert.equal(replay.json.me.coins, 30, 'gửi lại không trừ lần hai');
   const me = await request(options, 'GET', '/api/v1/garden/me', { headers: { cookie } });
   assert.deepEqual(me.json.me.seeds, { apple: 2 });
-  assert.equal(me.json.history.length, 2);
+  // Xu khởi đầu, mua hạt, quà chào mừng (tặng ở lần đọc /garden/me đầu tiên).
+  assert.equal(me.json.history.length, 3);
+});
+
+test('quà chào mừng: lần đọc /garden/me đầu tiên trong ngày tặng 500 xu (tối đa 4 ngày), kèm welcomeGift trong 24 giờ', async () => {
+  const options = setup();
+  const cookie = await signUp(options, 'qua.moi');
+  const first = await request(options, 'GET', '/api/v1/garden/me', { headers: { cookie } });
+  assert.equal(first.status, 200);
+  assert.equal(first.json.me.coins, 50 + 500, 'số xu trả về đã gồm quà');
+  const { at, ...gift } = first.json.welcomeGift;
+  assert.deepEqual(gift, { coins: 500, part: 1, days: 4 });
+  assert.ok(Math.abs(at - Date.now()) < 5_000);
+  assert.deepEqual(first.json.history.map((row) => [row.kind, row.plantType, row.amount, row.quantity]), [['grant', 'welcome', 500, 1], ['grant', null, 50, null]]);
+  // Tải lại / trang khác cùng ngày: không tặng thêm, vẫn báo quà (trang tự nhớ đã hiện) để lần tặng rơi vào yêu cầu khác vẫn hiện được.
+  const again = await request(options, 'GET', '/api/v1/garden/me', { headers: { cookie } });
+  assert.equal(again.json.me.coins, 550);
+  assert.deepEqual(again.json.welcomeGift, first.json.welcomeGift);
+  // Lần nhận cuối đã quá 24 giờ và đủ 4 phần: không kèm nữa, không tặng thêm.
+  const accountId = options.accounts.login({ username: 'qua.moi', password: 'matkhau123' }).account.id;
+  options.accounts.database.prepare('UPDATE coin_wallets SET welcome_parts = 4, welcome_at = ? WHERE account_id = ?').run(Date.now() - 25 * 3_600_000, accountId);
+  const later = await request(options, 'GET', '/api/v1/garden/me', { headers: { cookie } });
+  assert.equal(later.json.welcomeGift, undefined);
+  assert.equal(later.json.me.coins, 550);
 });
 
 test('vườn: gieo / tưới báo MỌI máy realtime kèm mốc thứ tự; người thứ hai không chiếm được luống', async () => {
