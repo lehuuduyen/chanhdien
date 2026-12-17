@@ -25,8 +25,10 @@
 //   stroop — Màu mực 40 giây: chữ tên màu tô bằng màu khác; câu khó đổi luật bất ngờ (🖌 chọn màu mực / 🔤 chọn theo chữ).
 
 export const BRAIN_GAMES = Object.freeze(['bells', 'matrix', 'series', 'math', 'stroop']);
-// Thời gian tối đa mỗi lượt (ms). Server cho thêm BRAIN_SLACK_MS cho trễ mạng / máy chậm.
-export const BRAIN_LIMITS = Object.freeze({ bells: 180_000, matrix: 150_000, series: 150_000, math: 60_000, stroop: 40_000, iq: 1_200_000, duel: 180_000 });
+// Thời gian tối đa mỗi lượt (ms). Server cho thêm BRAIN_SLACK_MS cho trễ mạng / máy chậm. null: không giới hạn giờ —
+// Nhớ tiếng chuông tự dừng khi gõ sai, trang không có đồng hồ, chuỗi đủ 14 tiếng nghe + gõ lại mất 3–5 phút (chỉ cần
+// nộp trong ngày; đề cũ hơn một ngày bị dọn).
+export const BRAIN_LIMITS = Object.freeze({ bells: null, matrix: 150_000, series: 150_000, math: 60_000, stroop: 40_000, iq: 1_200_000, duel: 180_000 });
 export const BRAIN_SLACK_MS = 15_000;
 export const HARD_SHARE = 0.8;
 export const HARD_LEVEL = 3;
