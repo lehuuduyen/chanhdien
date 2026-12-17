@@ -128,30 +128,58 @@ const HIDESEEK_MAX = 60;
 // mở đáp án (reveal, ai sai bị loại) → … → kết quả (result). Đề là câu đố hình / đố số của khu Trí tuệ; đáp án chỉ có trong
 // state ở pha reveal / result.
 export const QUIZ_PHASES = Object.freeze(['idle', 'lobby', 'question', 'reveal', 'result']);
-export const QUIZ_KINDS = Object.freeze(['matrix', 'rotation', 'series', 'numgrid']);
+export const QUIZ_KINDS = Object.freeze(['matrix', 'rotation', 'series', 'numgrid', 'analogy', 'balance', 'oddone', 'figseq', 'numfig', 'code']);
 const QUIZ_MAX = 40;
 const QUIZ_QUESTIONS_MAX = 20;
 // Một câu đố (khu Trí tuệ, không có đáp án): matrix 8 ô + 6 phương án; rotation hình ô vuông + 4 hình; series 5 số + 4 số;
-// numgrid 8 số + 4 số.
+// numgrid 8 số + 4 số; analogy ô A, B, C + 4 ô; balance 2–3 ký hiệu, 1–3 phương trình, nhóm cuối + 4 số; oddone 5 ô;
+// figseq 4 khung + 4 khung (khung { d, t, r }: vị trí 0–7 hoặc null); numfig 2 tam giác đủ 4 số + 1 tam giác 3 số + 4 số;
+// code từ, mã, từ cần mã (4–6 chữ A–Z) + 4 mã.
 function brainProblem(item) {
   if (!isRecord(item) || !QUIZ_KINDS.includes(item.kind) || !isInteger(item.level) || item.level < 1 || item.level > 5) return false;
   const int = (value, min, max) => isInteger(value) && value >= min && value <= max;
   const numbers = (list, length) => Array.isArray(list) && list.length === length && list.every((value) => int(value, 0, 10_000_000));
   const cell = (value) => isRecord(value) && exactKeys(value, ['s', 'c', 'n', 'z', 'f'])
     && int(value.s, 0, 3) && int(value.c, 0, 3) && int(value.n, 1, 3) && int(value.z, 0, 2) && int(value.f, 0, 1);
+  const cells = (list, length) => Array.isArray(list) && list.length === length && list.every(cell);
   const shape = (value) => Array.isArray(value) && value.length >= 1 && value.length <= 9
     && value.every((point) => Array.isArray(point) && point.length === 2 && int(point[0], 0, 8) && int(point[1], 0, 8));
-  if (item.kind === 'matrix') {
-    return exactKeys(item, ['kind', 'level', 'cells', 'options'])
-      && Array.isArray(item.cells) && item.cells.length === 8 && item.cells.every(cell)
-      && Array.isArray(item.options) && item.options.length === 6 && item.options.every(cell);
+  const frame = (value) => isRecord(value) && exactKeys(value, ['d', 't', 'r'])
+    && ['d', 't', 'r'].every((key) => value[key] === null || int(value[key], 0, 7));
+  const word = (value) => typeof value === 'string' && /^[A-Z]{4,6}$/.test(value);
+  switch (item.kind) {
+    case 'matrix':
+      return exactKeys(item, ['kind', 'level', 'cells', 'options']) && cells(item.cells, 8) && cells(item.options, 6);
+    case 'rotation':
+      return exactKeys(item, ['kind', 'level', 'shape', 'options']) && shape(item.shape)
+        && Array.isArray(item.options) && item.options.length === 4 && item.options.every(shape);
+    case 'series':
+      return exactKeys(item, ['kind', 'level', 'terms', 'options']) && numbers(item.terms, 5) && numbers(item.options, 4);
+    case 'numgrid':
+      return exactKeys(item, ['kind', 'level', 'cells', 'options']) && numbers(item.cells, 8) && numbers(item.options, 4);
+    case 'analogy':
+      return exactKeys(item, ['kind', 'level', 'a', 'b', 'c', 'options']) && cell(item.a) && cell(item.b) && cell(item.c) && cells(item.options, 4);
+    case 'balance': {
+      if (!exactKeys(item, ['kind', 'level', 'symbols', 'equations', 'target', 'options'])) return false;
+      if (!Array.isArray(item.symbols) || item.symbols.length < 2 || item.symbols.length > 3 || !item.symbols.every(cell)) return false;
+      const icons = (list) => Array.isArray(list) && list.length >= 1 && list.length <= 6 && list.every((value) => int(value, 0, item.symbols.length - 1));
+      return Array.isArray(item.equations) && item.equations.length >= 1 && item.equations.length <= 3
+        && item.equations.every((equation) => isRecord(equation) && exactKeys(equation, ['icons', 'total']) && icons(equation.icons) && int(equation.total, 0, 10_000))
+        && icons(item.target) && numbers(item.options, 4);
+    }
+    case 'oddone':
+      return exactKeys(item, ['kind', 'level', 'options']) && cells(item.options, 5);
+    case 'figseq':
+      return exactKeys(item, ['kind', 'level', 'frames', 'options'])
+        && Array.isArray(item.frames) && item.frames.length === 4 && item.frames.every(frame)
+        && Array.isArray(item.options) && item.options.length === 4 && item.options.every(frame);
+    case 'numfig':
+      return exactKeys(item, ['kind', 'level', 'figures', 'options']) && Array.isArray(item.figures) && item.figures.length === 3
+        && numbers(item.figures[0], 4) && numbers(item.figures[1], 4) && numbers(item.figures[2], 3) && numbers(item.options, 4);
+    default:
+      return exactKeys(item, ['kind', 'level', 'word', 'coded', 'target', 'options']) && word(item.word) && word(item.coded) && word(item.target)
+        && Array.isArray(item.options) && item.options.length === 4 && item.options.every(word);
   }
-  if (item.kind === 'rotation') {
-    return exactKeys(item, ['kind', 'level', 'shape', 'options']) && shape(item.shape)
-      && Array.isArray(item.options) && item.options.length === 4 && item.options.every(shape);
-  }
-  if (item.kind === 'series') return exactKeys(item, ['kind', 'level', 'terms', 'options']) && numbers(item.terms, 5) && numbers(item.options, 4);
-  return exactKeys(item, ['kind', 'level', 'cells', 'options']) && numbers(item.cells, 8) && numbers(item.options, 4);
 }
 export const RPS_PHASES = Object.freeze(['waiting', 'ready', 'pick', 'reveal', 'done', 'closed']);
 export const RPS_RESULTS = Object.freeze(['win', 'lose', 'draw', 'void']);
