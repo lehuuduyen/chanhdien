@@ -205,7 +205,13 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
   async function load() {
     const response = await api('/api/v1/brain').catch(() => null);
     failed = !response?.ok;
+    const shownDay = view?.day;
     if (response?.ok) view = response.data;
+    // Qua 0h (theo giờ server) Đề hôm nay bắt đầu lại: báo để người đang chơi không tưởng điểm hôm qua bị mất.
+    if (shownDay && view?.day && view.day !== shownDay) {
+      for (const game of Object.keys(guestToday)) delete guestToday[game];
+      if (!sheet.hidden) showToast(tr('daily.newDay'));
+    }
     if (!sheet.hidden && (!screen || screen.type === 'result')) render();
     onDaily(dailyStatus());
   }
@@ -278,7 +284,13 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     const summary = el('div', 'brain-summary');
     summary.append(el('b', '', tr('daily.total', { points: total })));
     if (view?.me?.streak) summary.append(el('span', 'brain-streak', tr('daily.streak', { n: view.me.streak })));
+    if (account() && view?.me?.yesterday?.games) summary.append(el('span', 'brain-streak', tr('daily.yesterday', { points: view.me.yesterday.points })));
     parts.push(summary);
+    // Giờ đổi đề theo giờ máy người chơi (server tính ngày theo một múi giờ chung).
+    if (Number.isSafeInteger(view?.nextAt)) {
+      const time = new Date(view.nextAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      parts.push(note(tr('daily.reset', { time }), 'brain-small'));
+    }
     if (!account()) parts.push(signInRow(tr('daily.guest')));
     const list = el('div', 'brain-games');
     for (const game of GAMES) {
@@ -702,14 +714,17 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     const hero = el('div', 'brain-hero');
     hero.append(el('span', 'brain-hero-icon', badge), el('b', 'brain-big', tr('result.points', { points: result.points })), el('small', '', tr(`game.${game}`)));
     parts.push(hero);
-    parts.push(note(result.percent === null ? tr('result.first') : tr('result.percent', { n: result.percent }), 'brain-percent'));
+    // So với người chơi "hôm nay": bỏ khi bài được tính cho hôm qua (bắt đầu trước giờ đổi đề).
+    if (!result.pastDay) parts.push(note(result.percent === null ? tr('result.first') : tr('result.percent', { n: result.percent }), 'brain-percent'));
     // Thành viên giữ điểm cao nhất trong ngày: lần đầu / kỷ lục mới thì lưu, thấp hơn thì nhắc điểm đang giữ.
-    const best = result.today?.[game];
+    const best = Number.isInteger(result.best) ? result.best : result.today?.[game];
     const record = result.saved && Number.isInteger(result.previous);
+    // Đề bắt đầu trước giờ đổi đề, nộp sau đó (pastDay): điểm tính cho ngày của đề.
     const saveNote = !account() || result.practice ? tr('result.guest')
-      : record ? tr('result.record', { previous: result.previous })
-        : !result.saved && best !== undefined ? tr('result.kept', { points: best }) : tr('result.saved');
-    parts.push(note(saveNote, record ? 'brain-done' : 'brain-small'));
+      : result.pastDay ? (result.saved ? tr('result.pastDay') : tr('result.pastDayKept', { points: best }))
+        : record ? tr('result.record', { previous: result.previous })
+          : !result.saved && best !== undefined ? tr('result.kept', { points: best }) : tr('result.saved');
+    parts.push(note(saveNote, record && !result.pastDay ? 'brain-done' : 'brain-small'));
     if (game === 'bells') parts.push(note(tr('result.bells', { n: result.correct })));
     else if (game === 'math' || game === 'stroop') parts.push(note(tr('result.speed', { right: result.correct, wrong: result.wrong })));
     else {
