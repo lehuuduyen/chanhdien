@@ -3,10 +3,13 @@
 // mỗi thao tác gửi một Idempotency-Key riêng (gửi lại khi mạng lỗi dùng đúng khóa đó). Chữ người dùng (tên chủ luống)
 // chỉ đưa ra bằng textContent.
 import { onLangChange, t } from '/thien-i18n.js';
+import { showWelcomeGift } from '/welcome-gift.js';
 
 const ICONS = { apple: '🍎', orange: '🍊', peach: '🍑' };
 const PLANT_ORDER = ['apple', 'orange', 'peach'];
 const POLL_MS = 20_000;
+// Số ngày nhận quà chào mừng (khớp WELCOME_GIFT_DAYS của @chanh-dien/garden), chỉ để ghi nhãn lịch sử ví.
+const WELCOME_GIFT_DAYS = 4;
 const MINUTE_MS = 60_000;
 
 function el(tag, className, text) {
@@ -99,7 +102,11 @@ export function createGardenUI({ stage, showToast, explore, account, openSignIn,
     }
     try {
       const response = await fetch('/api/v1/garden/me', { credentials: 'same-origin' });
-      if (response.ok) ({ me, history } = await response.json());
+      if (response.ok) {
+        const data = await response.json();
+        ({ me, history } = data);
+        showWelcomeGift(data.welcomeGift);
+      }
     } catch {}
     syncGardenView();
     renderOpen();
@@ -377,7 +384,9 @@ export function createGardenUI({ stage, showToast, explore, account, openSignIn,
     for (const item of history.slice(0, 10)) {
       const line = el('div', 'garden-history-row');
       line.append(
-        el('span', '', t(`garden.tx.${item.kind}`, { plant: item.plantType ? plantName(item.plantType) : '', n: item.quantity || '' })),
+        el('span', '', item.kind === 'grant' && item.plantType === 'welcome'
+          ? t('garden.tx.welcome', { n: item.quantity || 1, days: WELCOME_GIFT_DAYS })
+          : t(`garden.tx.${item.kind}`, { plant: item.plantType ? plantName(item.plantType) : '', n: item.quantity || '' })),
         el('b', item.amount >= 0 ? 'plus' : 'minus', `${item.amount >= 0 ? '+' : ''}${item.amount}`),
       );
       list.append(line);

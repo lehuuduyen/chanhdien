@@ -21,6 +21,11 @@ export const WATER_DAYS_TO_FRUIT = 3;
 export const FRUITS_PER_CROP = 10;
 export const VISITOR_HARVEST_LIMIT = 2;
 export const STARTING_COINS = 50;
+// Quà chào mừng: mọi tài khoản người thật (đăng ký trước hay sau khi có quà) nhận WELCOME_GIFT_DAILY_COINS vào mỗi ngày
+// (theo ngày của vườn) có mở web, tối đa WELCOME_GIFT_DAYS ngày (không cần liền nhau) — chia nhỏ để nick phụ khó gom xu và
+// để người mới quay lại. Cột cờ coin_wallets.welcome_parts / welcome_day / welcome_at.
+export const WELCOME_GIFT_DAILY_COINS = 500;
+export const WELCOME_GIFT_DAYS = 4;
 export const CHORE_REWARD_COINS = 20;
 export const CHORE_REWARD_DAILY_LIMIT = 3;
 // Trốn tìm: bên thắng nhận HIDESEEK_REWARD_COINS xu, tối đa HIDESEEK_REWARD_DAILY_LIMIT lần mỗi ngày (theo ngày của vườn).
@@ -565,6 +570,12 @@ const MIGRATIONS = [
   FARM_MIGRATION,
   // Phước Điền — hàng xóm: rổ chia sẻ, điểm phước, sổ ghé thăm.
   FARM_SOCIAL_MIGRATION,
+  // Quà chào mừng chia theo ngày: số phần đã nhận (0…WELCOME_GIFT_DAYS), ngày của vườn và lúc nhận phần gần nhất. Giao
+  // dịch dùng loại 'grant' kèm plant_type 'welcome', quantity = phần thứ mấy (như 'chore' + 'farm_help') nên không phải
+  // dựng lại coin_transactions.
+  `ALTER TABLE coin_wallets ADD COLUMN welcome_parts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE coin_wallets ADD COLUMN welcome_day TEXT;
+  ALTER TABLE coin_wallets ADD COLUMN welcome_at INTEGER;`,
 ];
 
 // Trả thưởng một ván Tài Xỉu. bets: { ô cược: xu }, dice: 3 số 1–6. Trúng: nhận lại gốc + cược × tỷ lệ.
@@ -681,6 +692,9 @@ export function createGardenStore({ db, now = Date.now, timeZone = 'America/Los_
     wallet: db.prepare('SELECT balance FROM coin_wallets WHERE account_id = ?'),
     insertWallet: db.prepare('INSERT INTO coin_wallets (account_id, balance, updated_at) VALUES (?, ?, ?)'),
     setBalance: db.prepare('UPDATE coin_wallets SET balance = ?, updated_at = ? WHERE account_id = ?'),
+    welcomeOf: db.prepare('SELECT welcome_parts AS parts, welcome_day AS day, welcome_at AS at FROM coin_wallets WHERE account_id = ?'),
+    markWelcome: db.prepare(`UPDATE coin_wallets SET welcome_parts = welcome_parts + 1, welcome_day = ?, welcome_at = ?
+      WHERE account_id = ? AND welcome_parts < ? AND (welcome_day IS NULL OR welcome_day <> ?)`),
     coinTx: db.prepare('INSERT INTO coin_transactions (account_id, amount, balance_after, kind, plant_type, quantity, at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     seeds: db.prepare('SELECT plant_type AS plantType, quantity FROM seed_inventory WHERE account_id = ? AND quantity > 0'),
     seed: db.prepare('SELECT quantity FROM seed_inventory WHERE account_id = ? AND plant_type = ?'),
@@ -1169,6 +1183,25 @@ export function createGardenStore({ db, now = Date.now, timeZone = 'America/Los_
 
     me(accountId) {
       return transaction(() => me(accountId));
+    },
+
+    // Quà chào mừng: phần của hôm nay (WELCOME_GIFT_DAILY_COINS) nếu hôm nay chưa nhận và chưa đủ WELCOME_GIFT_DAYS phần.
+    // Cập nhật cờ có điều kiện (chưa đủ phần, ngày khác hôm nay) trong cùng giao dịch với lúc cộng xu nên gọi dồn / nhiều
+    // tab không tặng hai lần. Trả { granted, coins, part, days, at } (granted = lần gọi này vừa tặng phần thứ `part`;
+    // at = lúc nhận phần gần nhất, null khi chưa nhận). Bot vườn (gbot-…) và mã không có tài khoản: null.
+    welcomeGift(accountId) {
+      if (typeof accountId !== 'string' || accountId.startsWith('gbot-') || !q.account.get(accountId)) return null;
+      const view = (row, granted) => ({ granted, coins: WELCOME_GIFT_DAILY_COINS, part: row?.parts ?? 0, days: WELCOME_GIFT_DAYS, at: row?.at ?? null });
+      const day = today();
+      const row = q.welcomeOf.get(accountId);
+      if (row && (row.parts >= WELCOME_GIFT_DAYS || row.day === day)) return view(row, false);
+      return transaction(() => {
+        ensureWallet(accountId);
+        if (q.markWelcome.run(day, now(), accountId, WELCOME_GIFT_DAYS, day).changes !== 1) return view(q.welcomeOf.get(accountId), false);
+        const saved = q.welcomeOf.get(accountId);
+        changeCoins(accountId, WELCOME_GIFT_DAILY_COINS, 'grant', 'welcome', saved.parts);
+        return view(saved, true);
+      });
     },
 
     history(accountId, { limit = 30 } = {}) {

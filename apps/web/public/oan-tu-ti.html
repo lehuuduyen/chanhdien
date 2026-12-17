@@ -280,6 +280,7 @@
   <script type="module">
     import { currentCinemaHref } from '/region-cinema.js';
     import { recordVisit } from '/visit.js';
+    import { showWelcomeGift } from '/welcome-gift.js';
 
     recordVisit('rps');
 
@@ -599,7 +600,9 @@
       try {
         const response = await fetch('/api/v1/garden/me', { cache: 'no-store' });
         signedIn = response.ok;
-        coins = response.ok ? (await response.json()).me.coins : null;
+        const data = response.ok ? await response.json() : null;
+        coins = data ? data.me.coins : null;
+        showWelcomeGift(data?.welcomeGift);
       } catch {}
       renderLobby();
     }

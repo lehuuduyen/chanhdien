@@ -14,6 +14,7 @@ import { json } from './http.mjs';
 
 const ACTIONS = new Set(['buy', 'plant', 'water', 'harvest', 'sell', 'offer', 'claim']);
 const ACTION_LIMIT = [30, 60_000];
+const WELCOME_SHOW_MS = 24 * 60 * 60_000;
 const STATUS = {
   INVALID: 400, IDEMPOTENCY_KEY_REQUIRED: 400, IDEMPOTENCY_KEY_REUSED: 409, NOT_SIGNED_IN: 401,
   PLOT_TAKEN: 409, NO_SEED: 409, NOT_GROWING: 409, ALREADY_WATERED: 409, WATER_TOO_SOON: 409, NOT_FRUITING: 409, NO_FRUIT_LEFT: 409,
@@ -56,7 +57,15 @@ export async function handleGardenRequest(req, res, pathname, options) {
       json(req, res, 401, { error: 'not_signed_in' });
       return true;
     }
-    json(req, res, 200, { me: garden.me(account.id), history: garden.history(account.id) });
+    // Quà chào mừng tặng ở đây: trang nào có ví xu (chánh điện, rạp, phòng game) cũng đọc /garden/me khi mở, nên tài khoản
+    // cũ lẫn mới nhận phần của hôm nay ngay lần đầu vào trong ngày và số xu trả về đã gồm quà. Trong WELCOME_SHOW_MS sau
+    // lần tặng vẫn kèm welcomeGift để trang hiện hộp quà (mỗi máy một lần mỗi phần, welcome-gift.js) dù lần tặng rơi vào
+    // một yêu cầu khác.
+    const gift = garden.welcomeGift(account.id);
+    const welcomeGift = gift?.at && Date.now() - gift.at < WELCOME_SHOW_MS
+      ? { coins: gift.coins, part: gift.part, days: gift.days, at: gift.at }
+      : undefined;
+    json(req, res, 200, { me: garden.me(account.id), history: garden.history(account.id), ...(welcomeGift && { welcomeGift }) });
     return true;
   }
   const match = req.method === 'POST' && pathname.match(/^\/api\/v1\/garden\/([a-z]+)$/);

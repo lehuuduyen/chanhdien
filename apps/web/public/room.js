@@ -10,6 +10,7 @@ import { theaterSeats } from '/engine/theater.mjs';
 import { avatarNode, titleBadge } from '/badges.js';
 import { guardWebGL } from '/webgl-guard.js';
 import { recordVisit } from '/visit.js';
+import { showWelcomeGift } from '/welcome-gift.js';
 
 recordVisit('cinema');
 
@@ -1123,7 +1124,9 @@ let questsReady = 0;
 async function loadCoins() {
   try {
     const response = await fetch('/api/v1/garden/me', { cache: 'no-store' });
-    const me = response.ok ? (await response.json()).me : null;
+    const data = response.ok ? await response.json() : null;
+    const me = data?.me || null;
+    showWelcomeGift(data?.welcomeGift);
     coins = me ? me.coins : null;
     questsReady = (me?.quests || []).filter((item) => item.done && !item.claimed).length;
   } catch {}
