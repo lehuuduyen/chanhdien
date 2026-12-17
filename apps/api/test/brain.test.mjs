@@ -279,6 +279,12 @@ test('trí tuệ: mỗi đề nộp một lần, quá giờ / đề người kh�
   const late = (await post('round', { game: 'stroop' })).json;
   clock.now += BRAIN_LIMITS.stroop + BRAIN_SLACK_MS + 1_000;
   assert.equal((await post('answer', { roundId: late.roundId, answers: [] })).json.code, 'ROUND_EXPIRED');
+  // Nhớ tiếng chuông không giới hạn giờ: gõ đủ 14 tiếng mất vài phút vẫn được tính.
+  const bells = (await post('round', { game: 'bells' })).json;
+  assert.equal(bells.limitMs, null);
+  clock.now += 10 * 60_000;
+  const slow = await post('answer', { roundId: bells.roundId, answers: buildPuzzle('bells', seedOf(bells.roundId)).answers });
+  assert.deepEqual([slow.status, slow.json.points, slow.json.saved], [200, 100, true]);
   const quick = (await post('round', { game: 'matrix' })).json;
   clock.now += 500;
   const result = await post('answer', { roundId: quick.roundId, answers: buildPuzzle('matrix', seedOf(quick.roundId)).answers });

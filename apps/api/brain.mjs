@@ -293,7 +293,8 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       if (!query.finish.run(roundId).changes) return { ok: false, code: 'ROUND_NOT_FOUND' };
       const at = now();
       const elapsed = at - round.created_at;
-      if (elapsed > BRAIN_LIMITS[round.game] + BRAIN_SLACK_MS) return { ok: false, code: 'ROUND_EXPIRED' };
+      const limit = BRAIN_LIMITS[round.game];
+      if (limit !== null && elapsed > limit + BRAIN_SLACK_MS) return { ok: false, code: 'ROUND_EXPIRED' };
       const graded = gradePuzzle(round.game, round.seed, answers, elapsed);
       if (!graded.ok) return graded;
       const name = String(displayName || '').slice(0, 40);
