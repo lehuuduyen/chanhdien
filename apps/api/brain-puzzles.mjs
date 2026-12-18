@@ -1,7 +1,7 @@
-// Khu Trí tuệ (app 🧠 trong điện thoại chánh điện): sinh đề cho 5 trò của "Đề hôm nay" và 30 câu "Test IQ vui", chấm
-// điểm, đổi điểm test ra chỉ số tham khảo. Đề do code tự sinh từ một hạt giống (seed) nên không cạn, không chép đề có bản
+// Khu Trí tuệ (app 🧠 trong điện thoại chánh điện): sinh đề cho kho 10 trò của "Đề hôm nay" (mỗi ngày 5 trò) và 30 câu
+// "Test IQ vui", chấm điểm, đổi điểm test ra chỉ số tham khảo. Đề do code tự sinh từ một hạt giống (seed) nên không cạn, không chép đề có bản
 // quyền, và server dựng lại được đúng đề lúc chấm (không phải lưu đáp án). Trình duyệt chỉ nhận đề, không nhận đáp án
-// (trừ những gì phải hiện ra màn hình để chơi: thứ tự chuông, màu mực, phép tính).
+// (trừ những gì phải hiện ra màn hình để chơi: thứ tự chuông, ô sáng, màu mực, phép tính, hình lạ).
 //
 // Độ khó mỗi câu 1–5; từ 3 trở lên là "câu khó". Mọi bài nhiều câu có 80 % câu khó (HARD_SHARE): Test IQ 24 / 30 câu,
 // Đố hình và Đố số của Đề hôm nay 8 / 10 câu, Tính nhẩm và Màu mực 4 / 5 câu.
@@ -21,19 +21,51 @@
 //   figseq   — Dãy hình: chấm / tam giác đi quanh khung 3 × 3, mũi tên ở giữa xoay theo nấc; chọn khung kế tiếp.
 //   numfig   — Số trong hình: số giữa tam giác tính từ 3 số ở đỉnh; tìm số giữa của tam giác thứ ba.
 //   code     — Mã chữ: từ 4 chữ cái mã hóa bằng cách dời chữ (có thể đảo ngược); tìm mã của từ khác.
-// Trò (mỗi trò tối đa 100 điểm, Đề hôm nay tối đa 500):
-//   bells  — Nhớ tiếng chuông: chuông / mõ / khánh / trống vang theo thứ tự, gõ lại; mỗi lượt dài thêm một tiếng. Từ
-//            chuỗi 5 tiếng, lượt lẻ (5, 7, 9…) phải gõ NGƯỢC lại.
-//   matrix — Đố hình: 10 câu, mỗi loại 2 câu: ma trận, xoay hình, khác loại, dãy hình, tương quan hình.
-//   series — Đố số: 10 câu, mỗi loại 2 câu: dãy số, bảng số, số trong hình, mã chữ, cân hình.
-//   math   — Tính nhẩm 60 giây: câu khó là phép hai bước (nhân chia trước), bình phương, phần trăm, nhân / chia số lớn.
-//   stroop — Màu mực 40 giây: chữ tên màu tô bằng màu khác; câu khó đổi luật bất ngờ (🖌 chọn màu mực / 🔤 chọn theo chữ).
+//   fold     — Gấp giấy: tờ giấy 4 × 4 gấp đôi 1–3 lần, đục lỗ; mở ra thì lỗ ở đâu.
+//   net      — Gấp hình hộp: lưới 6 ô nào gấp được (câu khó nhất có khi hỏi ngược: không gấp được) thành hình lập phương.
+//   mirror   — Ảnh trong gương: hình trên lưới, gương bên phải / bên dưới; chọn ảnh trong gương.
+// Trò (mỗi trò tối đa 100 điểm, Đề hôm nay 5 trò tối đa 500), theo nhóm — mỗi ngày mỗi nhóm một trò:
+//   Trí nhớ
+//   bells   — Nhớ tiếng chuông: chuông / mõ / khánh / trống vang theo thứ tự, gõ lại; mỗi lượt dài thêm một tiếng. Từ
+//             chuỗi 5 tiếng, lượt lẻ (5, 7, 9…) phải gõ NGƯỢC lại.
+//   grid    — Nhớ ô sáng: vài ô sáng lên rồi tắt, chạm lại đúng các ô đó; 12 lượt, bảng và số ô tăng dần, 3 mạng.
+//   Hình & không gian
+//   matrix  — Đố hình: 10 câu, mỗi loại 2 câu: ma trận, xoay hình, khác loại, dãy hình, tương quan hình.
+//   space   — Không gian: 10 câu: gấp giấy đục lỗ 4 câu, gấp hình hộp 3 câu, ảnh trong gương 3 câu.
+//   Số & logic
+//   series  — Đố số: 10 câu, mỗi loại 2 câu: dãy số, bảng số, số trong hình, mã chữ, cân hình.
+//   sudoku  — Sudoku: 3 bàn (4 × 4, hai bàn 6 × 6) trong 5 phút, mỗi bàn chỉ một lời giải.
+//   Tính nhanh
+//   math    — Tính nhẩm 60 giây: câu khó là phép hai bước (nhân chia trước), bình phương, phần trăm, nhân / chia số lớn.
+//   compare — So nhanh 45 giây: bên nào lớn hơn (hay bằng nhau); câu khó hai vế là phép tính chênh nhau rất ít.
+//   Tập trung
+//   stroop  — Màu mực 40 giây: chữ tên màu tô bằng màu khác; câu khó đổi luật bất ngờ (🖌 chọn màu mực / 🔤 chọn theo chữ).
+//   search  — Tìm hình lạ 45 giây: bảng 3 × 3 → 6 × 6 hình giống nhau, chạm hình khác (xoay, lật, đậm nhạt, to nhỏ).
 
-export const BRAIN_GAMES = Object.freeze(['bells', 'matrix', 'series', 'math', 'stroop']);
+// Kho 10 trò chia 5 nhóm kỹ năng; Đề hôm nay mỗi nhóm bốc một trò (dailyGames, theo ngày). Trò không có trong đề hôm
+// nay vẫn chơi được để luyện (không lưu điểm).
+export const BRAIN_GROUPS = Object.freeze([
+  Object.freeze(['bells', 'grid']), // Trí nhớ
+  Object.freeze(['matrix', 'space']), // Hình & không gian
+  Object.freeze(['series', 'sudoku']), // Số & logic
+  Object.freeze(['math', 'compare']), // Tính nhanh
+  Object.freeze(['stroop', 'search']), // Tập trung
+]);
+export const BRAIN_GAMES = Object.freeze(BRAIN_GROUPS.flat());
+// Đề hôm nay trước khi có kho trò: ngày cũ làm đủ 5 trò này vẫn tính vào chuỗi ngày.
+export const LEGACY_DAILY = Object.freeze(['bells', 'matrix', 'series', 'math', 'stroop']);
+// 5 trò của một ngày (seed lấy từ ngày + secret của server), theo thứ tự nhóm.
+export function dailyGames(seed) {
+  const random = rng(seed);
+  return BRAIN_GROUPS.map((group) => pick(random, group));
+}
 // Thời gian tối đa mỗi lượt (ms). Server cho thêm BRAIN_SLACK_MS cho trễ mạng / máy chậm. null: không giới hạn giờ —
-// Nhớ tiếng chuông tự dừng khi gõ sai, trang không có đồng hồ, chuỗi đủ 14 tiếng nghe + gõ lại mất 3–5 phút (chỉ cần
-// nộp trong ngày; đề cũ hơn một ngày bị dọn).
-export const BRAIN_LIMITS = Object.freeze({ bells: null, matrix: 150_000, series: 150_000, math: 60_000, stroop: 40_000, iq: 1_200_000, duel: 180_000 });
+// Nhớ tiếng chuông / Nhớ ô sáng tự dừng khi gõ sai (hết mạng), trang không có đồng hồ, chuỗi đủ 14 tiếng nghe + gõ lại
+// mất 3–5 phút (chỉ cần nộp trong ngày; đề cũ hơn một ngày bị dọn).
+export const BRAIN_LIMITS = Object.freeze({
+  bells: null, grid: null, matrix: 150_000, space: 150_000, series: 150_000, sudoku: 300_000,
+  math: 60_000, compare: 45_000, stroop: 40_000, search: 45_000, iq: 1_200_000, duel: 180_000,
+});
 export const BRAIN_SLACK_MS = 15_000;
 export const HARD_SHARE = 0.8;
 export const HARD_LEVEL = 3;
@@ -906,16 +938,411 @@ function stroopItem(random, index) {
   return { problem: { word, ink, mode, level: hard ? 4 : 1 }, answer: mode === 'word' ? word : ink };
 }
 
+// ---- Nhớ ô sáng ----
+// GRID_ROUNDS lượt [cạnh bảng, số ô sáng]: các ô sáng hiện chừng 1,5–3 giây rồi tắt, chạm lại đúng các ô đó (thứ tự tùy
+// ý). Chạm sai một ô là hỏng lượt đó (mất một mạng) rồi sang lượt kế; hết GRID_LIVES mạng thì dừng. Điểm = tổng số ô
+// của các lượt làm đúng (3 + 4 + … + 14 = 102, kẹp 100).
+export const GRID_ROUNDS = Object.freeze([[3, 3], [3, 4], [4, 5], [4, 6], [4, 7], [5, 8], [5, 9], [5, 10], [6, 11], [6, 12], [6, 13], [6, 14]]
+  .map((round) => Object.freeze(round)));
+export const GRID_LIVES = 3;
+const range = (count) => Array.from({ length: count }, (_, index) => index);
+function gridRounds(random) {
+  return GRID_ROUNDS.map(([size, count]) => ({ size, cells: shuffle(random, range(size * size)).slice(0, count).sort((a, b) => a - b) }));
+}
+
+// ---- Gấp giấy đục lỗ ----
+// Tờ giấy PAPER × PAPER ô gấp đôi 1–3 lần theo đường giữa phần còn lại (axis v: nửa trái — from 'a' — hoặc nửa phải —
+// 'b' — lật sang nửa kia; h: nửa trên / nửa dưới), đục lỗ ở vài ô của phần đã gấp; mở ra thì lỗ đối xứng qua từng nếp
+// gấp (mọi lớp giấy đều thủng). Ô đánh số y × PAPER + x. Phương án sai: quên mở một nếp, chép sang nửa kia mà không lật,
+// lật nhầm chiều, một lỗ lệch một ô.
+export const PAPER = 4;
+// Độ khó: [số lần gấp, số lỗ, hai lần gấp liền nhau phải khác chiều].
+const FOLD_PLANS = { 1: [1, 1], 2: [1, 2], 3: [2, 1, true], 4: [2, 2], 5: [3, 1] };
+// Phần giấy còn lại: regions[i] là phần trước lần gấp thứ i, phần tử cuối là phần sau lần gấp cuối.
+export function foldRegions(folds) {
+  const regions = [{ x0: 0, y0: 0, x1: PAPER, y1: PAPER }];
+  for (const { axis, from } of folds) {
+    const r = regions.at(-1);
+    if (axis === 'v') {
+      const middle = (r.x0 + r.x1) / 2;
+      regions.push(from === 'a' ? { ...r, x0: middle } : { ...r, x1: middle });
+    } else {
+      const middle = (r.y0 + r.y1) / 2;
+      regions.push(from === 'a' ? { ...r, y0: middle } : { ...r, y1: middle });
+    }
+  }
+  return regions;
+}
+// Mở giấy: đi ngược các nếp gấp, mỗi nếp thêm bản đối xứng của các lỗ. modes[i]: 'reflect' (đúng), 'skip' (quên mở),
+// 'shift' (chép sang nửa kia mà không lật), 'swap' (lật theo chiều kia).
+function unfold(folds, holes, modes = []) {
+  const regions = foldRegions(folds);
+  let cells = new Set(holes);
+  for (let index = folds.length - 1; index >= 0; index -= 1) {
+    const mode = modes[index] || 'reflect';
+    if (mode === 'skip') continue;
+    const r = regions[index];
+    const axis = mode === 'swap' ? (folds[index].axis === 'v' ? 'h' : 'v') : folds[index].axis;
+    const next = new Set(cells);
+    for (const cell of cells) {
+      const x = cell % PAPER;
+      const y = Math.floor(cell / PAPER);
+      let [nx, ny] = [x, y];
+      if (axis === 'v') {
+        const half = (r.x1 - r.x0) / 2;
+        nx = mode === 'shift' ? (x < r.x0 + half ? x + half : x - half) : r.x0 + r.x1 - 1 - x;
+      } else {
+        const half = (r.y1 - r.y0) / 2;
+        ny = mode === 'shift' ? (y < r.y0 + half ? y + half : y - half) : r.y0 + r.y1 - 1 - y;
+      }
+      next.add(ny * PAPER + nx);
+    }
+    cells = next;
+  }
+  return [...cells].sort((a, b) => a - b);
+}
+const sameList = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+export function foldItem(random, level) {
+  const [count, holeCount, crossed] = FOLD_PLANS[level];
+  for (;;) {
+    const folds = [];
+    let region = foldRegions([])[0];
+    for (let index = 0; index < count; index += 1) {
+      const axes = ['v', 'h'].filter((axis) => (axis === 'v' ? region.x1 - region.x0 : region.y1 - region.y0) >= 2
+        && !(crossed && folds.length && folds.at(-1).axis === axis));
+      folds.push({ axis: pick(random, axes), from: pick(random, ['a', 'b']) });
+      region = foldRegions(folds).at(-1);
+    }
+    const inside = [];
+    for (let y = region.y0; y < region.y1; y += 1) for (let x = region.x0; x < region.x1; x += 1) inside.push(y * PAPER + x);
+    const holes = shuffle(random, inside).slice(0, holeCount).sort((a, b) => a - b);
+    const answer = unfold(folds, holes);
+    const variant = (index, mode) => unfold(folds, holes, folds.map((_, other) => (other === index ? mode : 'reflect')));
+    // Phương án cùng số lỗ (chép không lật, lật nhầm chiều, một lỗ lệch) khó loại hơn phương án quên mở một nếp.
+    const same = range(count).flatMap((index) => [variant(index, 'shift'), variant(index, 'swap')]);
+    const moved = pick(random, answer);
+    const spots = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [(moved % PAPER) + dx, Math.floor(moved / PAPER) + dy])
+      .filter(([x, y]) => x >= 0 && y >= 0 && x < PAPER && y < PAPER && !answer.includes(y * PAPER + x));
+    if (spots.length) {
+      const [x, y] = pick(random, spots);
+      same.push([...answer.filter((cell) => cell !== moved), y * PAPER + x].sort((a, b) => a - b));
+    }
+    const fewer = range(count).map((index) => variant(index, 'skip'));
+    const pool = level === 1 ? shuffle(random, [...same, ...fewer]) : [...shuffle(random, same), ...shuffle(random, fewer)];
+    const wrong = [];
+    for (const option of pool) {
+      if (wrong.length < 3 && !sameList(option, answer) && !wrong.some((other) => sameList(other, option))) wrong.push(option);
+    }
+    if (wrong.length < 3) continue;
+    const order = shuffle(random, [answer, ...wrong]);
+    return { problem: { kind: 'fold', level, folds, holes, options: order }, answer: order.indexOf(answer) };
+  }
+}
+
+// ---- Gấp hình hộp ----
+// Lưới 6 ô vuông: gấp theo các cạnh chung có thành hình lập phương không. Dò bằng cách lăn khối lập phương qua từng ô:
+// ô nào cũng chạm đất bằng một mặt khác nhau thì gấp được. Trong 35 hình 6 ô có đúng 11 lưới gấp được; hình sai "dễ" có
+// khối 2 × 2 (không bao giờ gấp được), hình sai "khó" trông giống lưới thật. Câu khó nhất có khi hỏi ngược: hình nào
+// KHÔNG gấp được (not).
+const canonicalShape = (shape) => [0, 1, 2, 3].flatMap((turns) => [shapeKey(rotate(shape, turns)), shapeKey(rotate(mirror(shape), turns))]).sort()[0];
+// Lăn khối theo hướng [dx, dy]: mặt nào xuống dưới / lên trên… (d dưới, u trên, n bắc, s nam, e đông, w tây).
+const ROLL = {
+  '1,0': (f) => ({ ...f, d: f.e, e: f.u, u: f.w, w: f.d }),
+  '-1,0': (f) => ({ ...f, d: f.w, w: f.u, u: f.e, e: f.d }),
+  '0,1': (f) => ({ ...f, d: f.s, s: f.u, u: f.n, n: f.d }),
+  '0,-1': (f) => ({ ...f, d: f.n, n: f.u, u: f.s, s: f.d }),
+};
+export function foldsToCube(shape) {
+  const key = (x, y) => `${x},${y}`;
+  const cells = new Set(shape.map(([x, y]) => key(x, y)));
+  const seen = new Map([[key(...shape[0]), { d: 0, u: 1, n: 2, s: 3, e: 4, w: 5 }]]);
+  const stack = [shape[0]];
+  while (stack.length) {
+    const [x, y] = stack.pop();
+    const faces = seen.get(key(x, y));
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = key(x + dx, y + dy);
+      if (!cells.has(next) || seen.has(next)) continue;
+      seen.set(next, ROLL[`${dx},${dy}`](faces));
+      stack.push([x + dx, y + dy]);
+    }
+  }
+  return seen.size === 6 && new Set([...seen.values()].map((faces) => faces.d)).size === 6;
+}
+// Mọi hình liền khối `size` ô, không kể xoay / lật.
+function freePolyominoes(size) {
+  let shapes = new Map([['0,0', [[0, 0]]]]);
+  for (let count = 2; count <= size; count += 1) {
+    const next = new Map();
+    for (const shape of shapes.values()) {
+      for (const [x, y] of shape) {
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (shape.some(([cx, cy]) => cx === x + dx && cy === y + dy)) continue;
+          const grown = normalize([...shape, [x + dx, y + dy]]);
+          const key = canonicalShape(grown);
+          if (!next.has(key)) next.set(key, grown);
+        }
+      }
+    }
+    shapes = next;
+  }
+  return [...shapes.values()];
+}
+const hasSquare = (shape) => shape.some(([x, y]) => [[1, 0], [0, 1], [1, 1]].every(([dx, dy]) => shape.some(([cx, cy]) => cx === x + dx && cy === y + dy)));
+export const HEXOMINOES = Object.freeze(freePolyominoes(6));
+export const CUBE_NETS = Object.freeze(HEXOMINOES.filter(foldsToCube));
+const NOT_NETS_EASY = HEXOMINOES.filter((shape) => !foldsToCube(shape) && hasSquare(shape));
+const NOT_NETS_HARD = HEXOMINOES.filter((shape) => !foldsToCube(shape) && !hasSquare(shape));
+// Số phương án sai "dễ" (có khối 2 × 2) theo độ khó; còn lại là hình sai trông giống lưới thật.
+const NET_EASY = { 1: 3, 2: 2, 3: 1, 4: 0, 5: 0 };
+export function netItem(random, level) {
+  const not = level >= 5 && random() < 0.5;
+  const answer = not ? pick(random, NOT_NETS_HARD) : pick(random, CUBE_NETS);
+  const wrong = not ? shuffle(random, CUBE_NETS).slice(0, 3)
+    : [...shuffle(random, NOT_NETS_EASY).slice(0, NET_EASY[level]), ...shuffle(random, NOT_NETS_HARD).slice(0, 3 - NET_EASY[level])];
+  const order = shuffle(random, [answer, ...wrong]);
+  // Mỗi phương án xoay / lật ngẫu nhiên (lật không đổi chuyện gấp được hay không).
+  const options = order.map((shape) => rotate(random() < 0.5 ? mirror(shape) : shape, int(random, 0, 3)));
+  return { problem: { kind: 'net', level, not, options }, answer: order.indexOf(answer) };
+}
+
+// ---- Ảnh trong gương ----
+// Hình trên lưới N × N (ô tô 1–2 màu; 0 trống), gương đặt bên phải (side 'right': lật trái ↔ phải) hoặc bên dưới
+// ('bottom': lật trên ↔ dưới). Phương án sai: lật theo chiều kia, xoay nửa vòng, giữ nguyên hình (câu dễ) hoặc ảnh đúng
+// nhưng một ô dời sang ô kề (câu khó). Hình gần đối xứng làm hai phương án trùng nhau thì sinh lại.
+const MIRROR_PLANS = { 1: [3, 3, 1], 2: [4, 5, 1], 3: [4, 6, 2], 4: [5, 8, 2], 5: [5, 10, 2] };
+// axis 'x': lật trái ↔ phải; 'y': lật trên ↔ dưới.
+export function mirrorCells(cells, size, axis) {
+  return cells.map((_, index) => {
+    const x = index % size;
+    const y = Math.floor(index / size);
+    return axis === 'x' ? cells[y * size + (size - 1 - x)] : cells[(size - 1 - y) * size + x];
+  });
+}
+export function mirrorItem(random, level) {
+  const [size, count, colors] = MIRROR_PLANS[level];
+  for (;;) {
+    const cells = Array(size * size).fill(0);
+    for (const index of shuffle(random, range(size * size)).slice(0, count)) cells[index] = int(random, 1, colors);
+    if (colors === 2 && !(cells.includes(1) && cells.includes(2))) continue;
+    const side = pick(random, ['right', 'bottom']);
+    const axis = side === 'right' ? 'x' : 'y';
+    const answer = mirrorCells(cells, size, axis);
+    const other = mirrorCells(cells, size, axis === 'x' ? 'y' : 'x');
+    const half = mirrorCells(answer, size, axis === 'x' ? 'y' : 'x');
+    let last = cells;
+    if (level >= 3) {
+      const filled = answer.flatMap((value, index) => (value ? [index] : []));
+      const from = pick(random, filled);
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [(from % size) + dx, Math.floor(from / size) + dy])
+        .filter(([x, y]) => x >= 0 && y >= 0 && x < size && y < size && !answer[y * size + x]);
+      if (!near.length) continue;
+      const [x, y] = pick(random, near);
+      last = [...answer];
+      last[y * size + x] = last[from];
+      last[from] = 0;
+    }
+    const options = [answer, other, half, last];
+    if (new Set(options.map((option) => option.join(''))).size < 4) continue;
+    const order = shuffle(random, options);
+    return { problem: { kind: 'mirror', level, size, side, cells, options: order }, answer: order.indexOf(answer) };
+  }
+}
+
+// ---- Sudoku ----
+// Ba bàn: 4 × 4 (ô 2 × 2) rồi hai bàn 6 × 6 (ô 2 hàng × 3 cột); mỗi hàng, cột, ô đủ các số 1…N. Lưới đáp án dựng từ một
+// lưới gốc hợp lệ rồi xáo hàng trong dải, thứ tự dải, cột trong chồng, thứ tự chồng và đổi số; bỏ dần từng ô (thứ tự
+// ngẫu nhiên) miễn bài vẫn chỉ có đúng một lời giải. Điểm mỗi bàn = trọng số × (ô đúng − ô sai) / số ô trống, không âm.
+export const SUDOKU_PLAN = Object.freeze([
+  Object.freeze({ size: 4, rows: 2, cols: 2, blanks: 10, weight: 20 }),
+  Object.freeze({ size: 6, rows: 2, cols: 3, blanks: 16, weight: 35 }),
+  Object.freeze({ size: 6, rows: 2, cols: 3, blanks: 21, weight: 45 }),
+]);
+// Số lời giải của bài (0 = ô trống), dừng khi đủ `limit`.
+export function sudokuSolutions(cells, { size, rows, cols }, limit = 2) {
+  const grid = [...cells];
+  let count = 0;
+  const allowed = (index, value) => {
+    const row = Math.floor(index / size);
+    const col = index % size;
+    const top = row - (row % rows);
+    const left = col - (col % cols);
+    for (let k = 0; k < size; k += 1) {
+      if (grid[row * size + k] === value || grid[k * size + col] === value) return false;
+      if (grid[(top + Math.floor(k / cols)) * size + left + (k % cols)] === value) return false;
+    }
+    return true;
+  };
+  const solve = () => {
+    // Điền ô ít lựa chọn nhất trước.
+    let best = -1;
+    let choices = null;
+    for (let index = 0; index < grid.length; index += 1) {
+      if (grid[index]) continue;
+      const options = [];
+      for (let value = 1; value <= size; value += 1) if (allowed(index, value)) options.push(value);
+      if (!options.length) return;
+      if (!choices || options.length < choices.length) {
+        best = index;
+        choices = options;
+        if (options.length === 1) break;
+      }
+    }
+    if (best < 0) {
+      count += 1;
+      return;
+    }
+    for (const value of choices) {
+      grid[best] = value;
+      solve();
+      grid[best] = 0;
+      if (count >= limit) return;
+    }
+  };
+  solve();
+  return count;
+}
+function sudokuPuzzle(random, spec) {
+  const { size, rows, cols, blanks } = spec;
+  for (;;) {
+    const rowOrder = shuffle(random, range(size / rows)).flatMap((band) => shuffle(random, range(rows)).map((index) => band * rows + index));
+    const colOrder = shuffle(random, range(size / cols)).flatMap((stack) => shuffle(random, range(cols)).map((index) => stack * cols + index));
+    const digits = shuffle(random, range(size)).map((value) => value + 1);
+    const base = (r, c) => (cols * (r % rows) + Math.floor(r / rows) + c) % size;
+    const solution = range(size * size).map((index) => digits[base(rowOrder[Math.floor(index / size)], colOrder[index % size])]);
+    const cells = [...solution];
+    let removed = 0;
+    for (const index of shuffle(random, range(size * size))) {
+      if (removed >= blanks) break;
+      const value = cells[index];
+      cells[index] = 0;
+      if (sudokuSolutions(cells, spec) === 1) removed += 1;
+      else cells[index] = value;
+    }
+    if (removed === blanks) return { problem: { size, rows, cols, cells }, solution };
+  }
+}
+
+// ---- So nhanh ----
+// Hai biểu thức (hoặc số) trái / phải: chọn bên lớn hơn hoặc "bằng nhau" (khoảng 1/5 số câu). Câu dễ: số và cộng trừ nhỏ;
+// câu khó: nhân, chia, bình phương, phần trăm, ngoặc, cộng ba số… hai bên chênh nhau rất ít (≤ 6 %) nên phải tính, ước
+// lượng dễ nhầm. Đáp án: 0 bên trái lớn hơn, 1 bằng nhau, 2 bên phải lớn hơn.
+const COMPARE_HARD = ['mul', 'mulAdd', 'mulSub', 'square', 'div', 'percent', 'paren', 'add3'];
+// Viết `value` thành biểu thức dạng `form` (null: dạng đó không viết được số này). Phần trăm chỉ dùng 25 / 50 / 75 % để
+// tính ra số chính xác.
+function compareExpr(random, value, form) {
+  if (form === 'num') return String(value);
+  if (form === 'add') {
+    if (value < 4) return null;
+    const a = int(random, 1, value - 1);
+    return `${a} + ${value - a}`;
+  }
+  if (form === 'sub') {
+    const b = int(random, 2, 30);
+    return `${value + b} − ${b}`;
+  }
+  if (form === 'add3') {
+    if (value < 9) return null;
+    const a = int(random, 2, Math.floor(value / 2));
+    const b = int(random, 1, value - a - 1);
+    return `${a} + ${b} + ${value - a - b}`;
+  }
+  if (form === 'mul') {
+    const factors = range(18).map((index) => index + 2).filter((a) => value % a === 0 && value / a >= a && value / a <= 19);
+    if (!factors.length) return null;
+    const a = pick(random, factors);
+    return random() < 0.5 ? `${a} × ${value / a}` : `${value / a} × ${a}`;
+  }
+  if (form === 'mulAdd' || form === 'mulSub') {
+    const [a, b] = [int(random, 3, 12), int(random, 3, 9)];
+    const c = form === 'mulAdd' ? value - a * b : a * b - value;
+    if (c < 2 || c > 40) return null;
+    return `${a} × ${b} ${form === 'mulAdd' ? '+' : '−'} ${c}`;
+  }
+  if (form === 'square') {
+    const n = Math.floor(Math.sqrt(value));
+    const c = value - n * n;
+    if (n < 4 || n > 20 || c > 25) return null;
+    return c ? `${n}² + ${c}` : `${n}²`;
+  }
+  if (form === 'div') {
+    if (value > 40) return null;
+    const b = int(random, 3, 9);
+    return `${value * b} ÷ ${b}`;
+  }
+  if (form === 'percent') {
+    const percent = pick(random, [25, 50, 75]);
+    const base = (value * 100) / percent;
+    return Number.isInteger(base) && base <= 400 ? `${percent}% × ${base}` : null;
+  }
+  const factors = range(8).map((index) => index + 2).filter((c) => value % c === 0 && value / c >= 5);
+  if (!factors.length) return null;
+  const c = pick(random, factors);
+  const a = int(random, 2, value / c - 2);
+  return `(${a} + ${value / c - a}) × ${c}`;
+}
+const compareIn = (random, value, forms) => {
+  for (const form of shuffle(random, forms)) {
+    const text = compareExpr(random, value, form);
+    if (text) return text;
+  }
+  return null;
+};
+// Giá trị một vế (làm tròn để phép phần trăm không lệch vì số thực).
+export const compareValue = (text) => Math.round(evaluateMath(text) * 1000) / 1000;
+function compareItem(random, index) {
+  const hard = isHard(index);
+  for (;;) {
+    const value = hard ? int(random, 24, 160) : int(random, 10, 60);
+    const left = compareIn(random, value, hard ? COMPARE_HARD : ['num', 'add', 'sub']);
+    let target = value;
+    if (random() >= 0.2) {
+      const gap = int(random, 1, Math.max(hard ? 1 : 2, Math.round(value * (hard ? 0.06 : 0.12))));
+      target = value + (random() < 0.5 ? gap : -gap);
+    }
+    const right = target >= 1 ? compareIn(random, target, hard ? [...COMPARE_HARD, 'num'] : ['num', 'add']) : null;
+    if (!left || !right || left === right) continue;
+    const [a, b] = random() < 0.5 ? [left, right] : [right, left];
+    const [va, vb] = [compareValue(a), compareValue(b)];
+    return { problem: { left: a, right: b, level: hard ? 4 : 1 }, answer: va > vb ? 0 : va === vb ? 1 : 2 };
+  }
+}
+
+// ---- Tìm hình lạ ----
+// Bảng N × N hình giống nhau, đúng một hình khác một chút: xoay lệch (diff rotate, value độ), lật gương (mirror), đậm /
+// nhạt hơn (shade, value % độ sáng), to / nhỏ hơn (size, value lần). Bảng lớn dần theo câu (3 × 3 → 6 × 6); câu khó khác
+// biệt nhỏ hơn. Trang phải vẽ được hình lạ nên đáp án (odd) nằm trong đề, như màu mực.
+const SEARCH_GLYPHS = { rotate: ['arrow', 'petal', 'flag', 'key'], mirror: ['flag', 'key'], shade: ['dot', 'petal'], size: ['dot', 'petal', 'arrow'] };
+const searchSize = (index) => (index < 2 ? 3 : index < 6 ? 4 : index < 12 ? 5 : 6);
+function searchItem(random, index) {
+  const hard = isHard(index);
+  const size = searchSize(index);
+  const diff = pick(random, hard ? ['rotate', 'mirror', 'shade', 'size'] : ['rotate', 'shade', 'size']);
+  const glyph = pick(random, SEARCH_GLYPHS[diff]);
+  const value = diff === 'rotate' ? pick(random, hard ? [30, 45, -30, -45] : [90, 180, -90])
+    : diff === 'shade' ? (hard ? 12 : 26) * (random() < 0.5 ? 1 : -1)
+      : diff === 'size' ? pick(random, hard ? [1.18, 0.84] : [1.4, 0.7])
+        : 0;
+  const odd = int(random, 0, size * size - 1);
+  return { problem: { size, glyph, color: int(random, 0, 3), rot: int(random, 0, 7) * 45, diff, value, odd, level: hard ? 4 : 1 }, answer: odd };
+}
+
+
 // ---- Thứ tự câu: 80 % câu khó ----
 // Đố hình / Đố số 10 câu: 2 câu dễ mở đầu rồi 8 câu khó tăng dần.
 const QUIZ_LEVELS = [1, 2, 3, 3, 4, 4, 4, 5, 5, 5];
-// Đề hôm nay: mỗi trò 5 loại câu, mỗi loại 2 câu, thứ tự đổi theo ngày; 2 câu dễ mở đầu lấy từ loại có mức dễ (xoay
-// hình không có câu dễ thật sự).
+// Đề hôm nay, trò nhiều câu: Đố hình / Đố số 5 loại câu × 2 câu; Không gian 3 loại (gấp giấy 4 câu, gấp hình hộp và
+// gương 3 câu). Thứ tự đổi theo ngày; 2 câu dễ mở đầu lấy từ hai loại có mức dễ (xoay hình không có câu dễ thật sự).
 export const DAILY_KINDS = Object.freeze({
   matrix: Object.freeze(['matrix', 'rotation', 'oddone', 'figseq', 'analogy']),
   series: Object.freeze(['series', 'numgrid', 'numfig', 'code', 'balance']),
+  space: Object.freeze(['fold', 'net', 'mirror']),
 });
-const DAILY_EASY = { matrix: ['matrix', 'oddone', 'figseq', 'analogy'], series: ['series', 'numgrid', 'numfig', 'code', 'balance'] };
+// Số câu mỗi loại (mặc định 2).
+export const DAILY_COUNTS = Object.freeze({ space: Object.freeze({ fold: 4, net: 3, mirror: 3 }) });
+const DAILY_EASY = { matrix: ['matrix', 'oddone', 'figseq', 'analogy'], series: ['series', 'numgrid', 'numfig', 'code', 'balance'], space: ['fold', 'net', 'mirror'] };
+const dailyList = (game) => DAILY_KINDS[game].flatMap((kind) => Array(DAILY_COUNTS[game]?.[kind] ?? 2).fill(kind));
+const SPEED_MAKERS = { math: mathItem, stroop: stroopItem, compare: compareItem, search: searchItem };
 // Test IQ 30 câu: 10 loại × 3 câu; 6 câu dễ mở đầu rồi 24 câu khó, khó dần, các loại xen nhau.
 const IQ_PLAN = [
   ['matrix', 1], ['oddone', 1], ['series', 1], ['figseq', 2], ['analogy', 2], ['code', 2],
@@ -926,7 +1353,7 @@ const IQ_PLAN = [
 ];
 const MAKERS = {
   matrix: matrixItem, rotation: rotationItem, series: seriesItem, numgrid: numgridItem, analogy: analogyItem, balance: balanceItem,
-  oddone: oddoneItem, figseq: figseqItem, numfig: numfigItem, code: codeItem,
+  oddone: oddoneItem, figseq: figseqItem, numfig: numfigItem, code: codeItem, fold: foldItem, net: netItem, mirror: mirrorItem,
 };
 // Đấu trí / Đố vui dùng cả 10 loại để người chơi gặp nhiều kiểu suy luận hơn.
 const QUIZ_ROOM_PLAN = [
@@ -953,17 +1380,25 @@ export function buildPuzzle(game, seed) {
     const reverse = Array.from({ length: BELL_SEQUENCE + 1 }, (_, length) => length).filter(bellReverse);
     return { problem: { game, sequence, start: BELL_START, reverse }, answers: sequence };
   }
-  if (game === 'matrix' || game === 'series') {
-    // Mỗi loại 2 câu: 2 câu dễ đầu từ hai loại có mức dễ, 8 câu khó là phần còn lại xáo theo ngày.
+  if (game === 'grid') {
+    const rounds = gridRounds(random);
+    return { problem: { game, rounds, lives: GRID_LIVES }, answers: rounds.map((round) => round.cells) };
+  }
+  if (game === 'sudoku') {
+    const puzzles = SUDOKU_PLAN.map((spec) => sudokuPuzzle(random, spec));
+    return { problem: { game, puzzles: puzzles.map((puzzle) => puzzle.problem) }, answers: puzzles.map((puzzle) => puzzle.solution) };
+  }
+  if (DAILY_KINDS[game]) {
+    // 2 câu dễ đầu từ hai loại có mức dễ, 8 câu khó là phần còn lại xáo theo ngày.
     const easy = shuffle(random, DAILY_EASY[game]).slice(0, 2);
-    const rest = [...DAILY_KINDS[game], ...DAILY_KINDS[game]];
+    const rest = dailyList(game);
     for (const kind of easy) rest.splice(rest.indexOf(kind), 1);
     const plan = [...easy, ...shuffle(random, rest)];
     const items = QUIZ_LEVELS.map((level, index) => MAKERS[plan[index]](random, level));
     return { problem: { game, items: items.map((item) => item.problem) }, answers: items.map((item) => item.answer) };
   }
-  if (game === 'math' || game === 'stroop') {
-    const items = Array.from({ length: SPEED_ITEMS }, (_, index) => (game === 'math' ? mathItem(random, index) : stroopItem(random, index)));
+  if (SPEED_MAKERS[game]) {
+    const items = Array.from({ length: SPEED_ITEMS }, (_, index) => SPEED_MAKERS[game](random, index));
     return { problem: { game, items: items.map((item) => item.problem), ...(game === 'stroop' ? { colors: STROOP_COLORS } : {}) }, answers: items.map((item) => item.answer) };
   }
   if (game === 'iq' || game === 'duel') {
@@ -986,7 +1421,66 @@ function minimumMs(game, count) {
     for (let length = BELL_START; length <= count; length += 1) total += length * 450;
     return total;
   }
-  return count * (game === 'stroop' || game === 'math' ? 250 : 600);
+  return count * (SPEED_MS[game] || 600);
+}
+// Thời gian tối thiểu mỗi câu của trò tính nhanh (ms).
+const SPEED_MS = { math: 250, stroop: 250, compare: 400, search: 350 };
+
+// Nhớ ô sáng: input[i] = các ô đã chạm ở lượt i (dừng ở ô sai đầu tiên). Lượt chạm đủ, không sai là đúng; có ô sai là hỏng
+// (mất một mạng); lượt chạm chưa đủ mà không sai (hết giờ / thoát) thì dừng tính ở đó.
+function gradeGrid(problem, input, elapsedMs) {
+  let passed = 0;
+  let failed = 0;
+  let cells = 0;
+  let minimum = 0;
+  for (const [index, given] of input.entries()) {
+    if (failed >= GRID_LIVES) break;
+    const { size, cells: lit } = problem.rounds[index];
+    if (!Array.isArray(given) || given.length > size * size || new Set(given).size !== given.length
+      || !given.every((value) => Number.isSafeInteger(value) && value >= 0 && value < size * size)) return { ok: false, code: 'INVALID' };
+    minimum += 1_000 + given.length * 150;
+    if (given.some((value) => !lit.includes(value))) {
+      failed += 1;
+      continue;
+    }
+    if (given.length < lit.length) break;
+    passed += 1;
+    cells += lit.length;
+  }
+  if (passed + failed && elapsedMs < minimum) return { ok: false, code: 'TOO_FAST' };
+  return { ok: true, points: clamp(cells, 0, 100), correct: passed, wrong: failed, total: problem.rounds.length, cells, solution: null };
+}
+
+// Sudoku: input[i] = cả bàn thứ i (N × N số, 0 = để trống; ô đề cho không tính), null = chưa tới bàn đó.
+function gradeSudoku(problem, answers, input, elapsedMs) {
+  let points = 0;
+  let correct = 0;
+  let wrong = 0;
+  let solved = 0;
+  let total = 0;
+  for (const [index, spec] of SUDOKU_PLAN.entries()) {
+    total += spec.blanks;
+    const given = input[index];
+    if (given === undefined || given === null) continue;
+    const { cells } = problem.puzzles[index];
+    if (!Array.isArray(given) || given.length !== cells.length || !given.every((value) => Number.isSafeInteger(value) && value >= 0 && value <= spec.size)) {
+      return { ok: false, code: 'INVALID' };
+    }
+    let right = 0;
+    let bad = 0;
+    cells.forEach((value, cell) => {
+      if (value) return;
+      if (given[cell] === answers[index][cell]) right += 1;
+      else if (given[cell]) bad += 1;
+    });
+    correct += right;
+    wrong += bad;
+    if (right === spec.blanks) solved += 1;
+    points += (spec.weight * Math.max(0, right - bad)) / spec.blanks;
+  }
+  // Mỗi ô cần hai lần chạm (ô rồi số): nhanh hơn nửa giây một ô là máy tự làm.
+  if (correct && elapsedMs < correct * 500) return { ok: false, code: 'TOO_FAST' };
+  return { ok: true, points: Math.round(points), correct, wrong, total, solved, solution: null };
 }
 
 // Chấm một lượt. input: bells → các tiếng đã gõ đúng ở lượt dài nhất (lượt gõ ngược thì theo thứ tự đã gõ); trò khác →
@@ -995,7 +1489,11 @@ function minimumMs(game, count) {
 export function gradePuzzle(game, seed, input, elapsedMs) {
   const { problem, answers } = buildPuzzle(game, seed);
   if (!Array.isArray(input) || input.length > answers.length) return { ok: false, code: 'INVALID' };
-  if (!input.every((value) => value === null || (Number.isSafeInteger(value) && value >= 0 && value <= 5))) return { ok: false, code: 'INVALID' };
+  if (game === 'grid') return gradeGrid(problem, input, elapsedMs);
+  if (game === 'sudoku') return gradeSudoku(problem, answers, input, elapsedMs);
+  // Tìm hình lạ chọn một ô trong bảng tới 6 × 6; trò khác chọn một trong tối đa 6 phương án.
+  const top = game === 'search' ? 35 : 5;
+  if (!input.every((value) => value === null || (Number.isSafeInteger(value) && value >= 0 && value <= top))) return { ok: false, code: 'INVALID' };
   if (game === 'bells') {
     const expected = answers.slice(0, input.length);
     if (bellReverse(input.length)) expected.reverse();
@@ -1014,14 +1512,15 @@ export function gradePuzzle(game, seed, input, elapsedMs) {
   const points = game === 'iq' || game === 'duel' ? correct
     : game === 'math' ? clamp(correct * 6 - wrong * 3, 0, 100)
       : game === 'stroop' ? clamp(correct * 4 - wrong * 4, 0, 100)
-        : correct * (100 / QUIZ_ITEMS);
-  // Đáp án chỉ trả sau khi nộp (ma trận / dãy số / test: để xem lại câu sai).
-  const solution = game === 'matrix' || game === 'series' || game === 'iq' || game === 'duel' ? answers : null;
+        : game === 'compare' || game === 'search' ? clamp(correct * 5 - wrong * 5, 0, 100)
+          : correct * (100 / QUIZ_ITEMS);
+  // Đáp án chỉ trả sau khi nộp (trò nhiều câu / test: để xem lại câu sai).
+  const solution = DAILY_KINDS[game] || game === 'iq' || game === 'duel' ? answers : null;
   const extra = {};
   if (game === 'iq') {
     extra.byKind = Object.fromEntries(IQ_KINDS.map((kind) => [kind, problem.items.filter((item, index) => item.kind === kind && input[index] === answers[index]).length]));
   }
-  return { ok: true, points, correct, wrong, total: game === 'math' || game === 'stroop' ? input.length : answers.length, solution, ...extra };
+  return { ok: true, points, correct, wrong, total: SPEED_MAKERS[game] ? input.length : answers.length, solution, ...extra };
 }
 
 // ---- Chỉ số tham khảo của Test IQ vui ----

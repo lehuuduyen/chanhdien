@@ -1,14 +1,19 @@
-// Khu Trí tuệ (app 🧠 trong điện thoại chánh điện; API apps/api/brain.mjs): "Đề hôm nay" 5 trò luyện não (Nhớ tiếng
-// chuông, Ma trận hoa sen, Dãy số, Tính nhẩm, Màu mực), "Test IQ vui" 30 câu / 20 phút ra chỉ số tham khảo, Bảng vàng,
-// ảnh kết quả 9:16 để chia sẻ. Server ra đề và chấm; trang chỉ vẽ đề, đếm giờ, gửi lựa chọn. Không thưởng xu.
+// Khu Trí tuệ (app 🧠 trong điện thoại chánh điện; API apps/api/brain.mjs): "Đề hôm nay" 5 trò luyện não mỗi ngày, chọn
+// từ kho 10 trò (Nhớ tiếng chuông / Nhớ ô sáng, Đố hình / Không gian, Đố số / Sudoku, Tính nhẩm / So nhanh, Màu mực /
+// Tìm hình lạ; trò không có trong đề hôm nay chơi để luyện, không tính điểm), "Test IQ vui" 30 câu / 20 phút ra chỉ số
+// tham khảo, Bảng vàng, ảnh kết quả 9:16 để chia sẻ. Server ra đề và chấm; trang chỉ vẽ đề, đếm giờ, gửi lựa chọn. Không thưởng xu.
 // Chữ ở brain-text.js (vi / en / zh / es). Chữ người dùng (tên trên Bảng vàng) chỉ qua textContent / fillText.
 import { lang, onLangChange } from '/thien-i18n.js';
 import { brainText } from '/brain-text.js';
 
-const GAMES = ['bells', 'matrix', 'series', 'math', 'stroop'];
+// Đề hôm nay khi chưa tải được (5 trò trước khi có kho trò) và cả kho trò theo nhóm; server gửi 5 trò của ngày (games).
+const FALLBACK_GAMES = ['bells', 'matrix', 'series', 'math', 'stroop'];
+const POOL = ['bells', 'grid', 'matrix', 'space', 'series', 'sudoku', 'math', 'compare', 'stroop', 'search'];
+// Trò tính nhanh: càng nhiều câu đúng trong thời gian càng tốt, đúng / sai báo ngay.
+const SPEED_GAMES = ['math', 'stroop', 'compare', 'search'];
 // Loại câu của Test IQ (mỗi loại 3 câu), theo thứ tự hiện thanh điểm mạnh: 5 loại hình rồi 5 loại số / chữ.
 const IQ_KINDS = ['matrix', 'rotation', 'oddone', 'figseq', 'analogy', 'series', 'numgrid', 'numfig', 'balance', 'code'];
-const ICONS = { bells: '🔔', matrix: '🪷', series: '🔢', math: '🧮', stroop: '🎨' };
+const ICONS = { bells: '🔔', grid: '💡', matrix: '🪷', space: '🧊', series: '🔢', sudoku: '✏️', math: '🧮', compare: '⚖️', stroop: '🎨', search: '👀' };
 // Điểm tối đa mỗi trò Đề hôm nay (server chấm 0–100).
 const MAX_POINTS = 100;
 const INSTRUMENTS = ['🔔', '🪵', '🎐', '🥁'];
@@ -117,6 +122,111 @@ function blocks(shape, className = 'brain-blocks') {
   return root;
 }
 
+// ---- Gấp giấy: tờ giấy 4 × 4 ô (khung 10…90), phần còn lại sau các lần gấp, nếp gấp + mũi tên chiều lật, lỗ đục ----
+const PAPER = 4;
+const paperX = (value) => 10 + value * 20;
+function foldRegions(folds) {
+  const regions = [{ x0: 0, y0: 0, x1: PAPER, y1: PAPER }];
+  for (const { axis, from } of folds) {
+    const r = regions.at(-1);
+    const middle = axis === 'v' ? (r.x0 + r.x1) / 2 : (r.y0 + r.y1) / 2;
+    if (axis === 'v') regions.push(from === 'a' ? { ...r, x0: middle } : { ...r, x1: middle });
+    else regions.push(from === 'a' ? { ...r, y0: middle } : { ...r, y1: middle });
+  }
+  return regions;
+}
+const hole = (cell) => svg('circle', { cx: paperX(cell % PAPER) + 10, cy: paperX(Math.floor(cell / PAPER)) + 10, r: 5.5, fill: '#1a1020', stroke: '#6b5844', 'stroke-width': 1.2 });
+function foldFrame(region, fold, holes = []) {
+  const root = svg('svg', { viewBox: '0 0 100 100', class: 'brain-tile', 'aria-hidden': 'true' });
+  const box = (r, attrs) => svg('rect', { x: paperX(r.x0), y: paperX(r.y0), width: (r.x1 - r.x0) * 20, height: (r.y1 - r.y0) * 20, ...attrs });
+  // Viền mờ của cả tờ giấy để thấy phần đã gấp nằm ở đâu.
+  root.append(box({ x0: 0, y0: 0, x1: PAPER, y1: PAPER }, { fill: 'none', stroke: 'rgba(243, 230, 204, .3)', 'stroke-width': 1.5, 'stroke-dasharray': '4 4' }));
+  root.append(box(region, { fill: '#f3e6cc', stroke: '#b89a62', 'stroke-width': 1.5 }));
+  if (fold) {
+    const vertical = fold.axis === 'v';
+    const middle = vertical ? (region.x0 + region.x1) / 2 : (region.y0 + region.y1) / 2;
+    const moving = vertical
+      ? (fold.from === 'a' ? { ...region, x1: middle } : { ...region, x0: middle })
+      : (fold.from === 'a' ? { ...region, y1: middle } : { ...region, y0: middle });
+    root.append(box(moving, { fill: 'rgba(236, 188, 76, .5)' }));
+    const line = vertical
+      ? { x1: paperX(middle), y1: paperX(region.y0) - 3, x2: paperX(middle), y2: paperX(region.y1) + 3 }
+      : { x1: paperX(region.x0) - 3, y1: paperX(middle), x2: paperX(region.x1) + 3, y2: paperX(middle) };
+    root.append(svg('line', { ...line, stroke: '#e5553f', 'stroke-width': 2.5, 'stroke-dasharray': '5 4' }));
+    // Mũi tên cong từ giữa nửa được lật sang vị trí đối xứng bên kia nếp gấp.
+    const cx = paperX((moving.x0 + moving.x1) / 2);
+    const cy = paperX((moving.y0 + moving.y1) / 2);
+    const [tx, ty] = vertical ? [2 * paperX(middle) - cx, cy] : [cx, 2 * paperX(middle) - cy];
+    const [qx, qy] = vertical ? [paperX(middle), cy - 26] : [cx + 26, paperX(middle)];
+    root.append(svg('path', { d: `M${cx},${cy} Q${qx},${qy} ${tx},${ty}`, fill: 'none', stroke: '#4b8ff5', 'stroke-width': 3, 'stroke-linecap': 'round' }));
+    const angle = Math.atan2(ty - qy, tx - qx);
+    const tip = (turn) => `${tx - 9 * Math.cos(angle + turn)},${ty - 9 * Math.sin(angle + turn)}`;
+    root.append(svg('polygon', { points: `${tx},${ty} ${tip(0.5)} ${tip(-0.5)}`, fill: '#4b8ff5' }));
+  }
+  for (const cell of holes) root.append(hole(cell));
+  return root;
+}
+// Tờ giấy mở ra (phương án): lưới mờ 4 × 4 và các lỗ.
+function paperHoles(cells) {
+  const root = svg('svg', { viewBox: '0 0 100 100', class: 'brain-tile', 'aria-hidden': 'true' });
+  root.append(svg('rect', { x: 10, y: 10, width: 80, height: 80, rx: 2, fill: '#f3e6cc', stroke: '#b89a62', 'stroke-width': 1.5 }));
+  for (let index = 1; index < PAPER; index += 1) {
+    root.append(svg('line', { x1: paperX(index), y1: 10, x2: paperX(index), y2: 90, stroke: 'rgba(120, 90, 40, .18)', 'stroke-width': 1 }));
+    root.append(svg('line', { x1: 10, y1: paperX(index), x2: 90, y2: paperX(index), stroke: 'rgba(120, 90, 40, .18)', 'stroke-width': 1 }));
+  }
+  for (const cell of cells) root.append(hole(cell));
+  return root;
+}
+
+// ---- Ảnh trong gương: lưới N × N ô tô (1 vàng, 2 lam), vạch gương xanh bên phải / bên dưới ----
+const MIRROR_COLORS = [null, '#ecbc4c', '#4b8ff5'];
+function mirrorGrid(size, cells, side = null) {
+  const span = size * 20;
+  const width = side === 'right' ? span + 14 : span;
+  const height = side === 'bottom' ? span + 14 : span;
+  const root = svg('svg', { viewBox: `-2 -2 ${width + 4} ${height + 4}`, class: 'brain-tile', 'aria-hidden': 'true' });
+  cells.forEach((value, index) => {
+    root.append(svg('rect', { x: (index % size) * 20 + 1, y: Math.floor(index / size) * 20 + 1, width: 18, height: 18, rx: 3, fill: value ? MIRROR_COLORS[value] : 'rgba(255, 255, 255, .08)' }));
+  });
+  const glass = { fill: '#9fd6ff', stroke: '#e6f6ff', 'stroke-width': 1, opacity: 0.9 };
+  if (side === 'right') root.append(svg('rect', { x: span + 5, y: -2, width: 7, height: span + 4, rx: 2, ...glass }));
+  if (side === 'bottom') root.append(svg('rect', { x: -2, y: span + 5, width: span + 4, height: 7, rx: 2, ...glass }));
+  return root;
+}
+
+// Khối lập phương nhỏ minh họa câu gấp hình hộp.
+function cubeIcon() {
+  const root = svg('svg', { viewBox: '0 0 60 60', class: 'brain-net-cube', 'aria-hidden': 'true' });
+  root.append(
+    svg('polygon', { points: '30,6 52,18 30,30 8,18', fill: '#f6d885', stroke: '#8a6418', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+    svg('polygon', { points: '8,18 30,30 30,54 8,42', fill: '#ecbc4c', stroke: '#8a6418', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+    svg('polygon', { points: '52,18 30,30 30,54 52,42', fill: '#c99a2e', stroke: '#8a6418', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+  );
+  return root;
+}
+
+// ---- Tìm hình lạ: mũi tên, cánh sen, cờ, chữ L, chấm tròn; hình lạ xoay lệch / lật gương / đậm nhạt / to nhỏ ----
+const SEARCH_COLORS = [[43, 82, 58], [8, 74, 58], [152, 50, 46], [214, 72, 60]];
+function searchGlyph(item, odd) {
+  const root = svg('svg', { viewBox: '-50 -50 100 100', class: 'brain-tile', 'aria-hidden': 'true' });
+  const [hue, saturation, lightness] = SEARCH_COLORS[item.color] || SEARCH_COLORS[0];
+  const fill = `hsl(${hue} ${saturation}% ${lightness + (odd && item.diff === 'shade' ? item.value : 0)}%)`;
+  const rotation = item.rot + (odd && item.diff === 'rotate' ? item.value : 0);
+  const scale = odd && item.diff === 'size' ? item.value : 1;
+  const flip = odd && item.diff === 'mirror' ? -1 : 1;
+  const group = svg('g', { transform: `rotate(${rotation}) scale(${flip * scale} ${scale})` });
+  const shapes = {
+    arrow: () => svg('polygon', { points: '0,-36 22,-10 8,-10 8,34 -8,34 -8,-10 -22,-10', fill }),
+    petal: () => svg('path', { d: 'M0,-36 C20,-14 24,12 0,34 C-24,12 -20,-14 0,-36 Z', fill }),
+    flag: () => svg('path', { d: 'M-22,-36 h7 v70 h-7 Z M-15,-36 L26,-22 L-15,-6 Z', fill }),
+    key: () => svg('polygon', { points: '-22,-32 -6,-32 -6,14 22,14 22,30 -22,30', fill }),
+    dot: () => svg('circle', { cx: 0, cy: 0, r: 26, fill }),
+  };
+  group.append((shapes[item.glyph] || shapes.dot)());
+  root.append(group);
+  return root;
+}
+
 // Giá trị biểu thức Tính nhẩm (+ − × ÷, ngoặc, ², %) để báo đúng / sai ngay; server chấm lại (evaluateMath ở API).
 function mathValue(text) {
   const tokens = text.replace(/\s+/g, '').match(/\d+|[+−×÷()²%]/g) || [];
@@ -144,6 +254,12 @@ function mathValue(text) {
     return value;
   }
   return sum();
+}
+
+// So nhanh: 0 bên trái lớn hơn, 1 bằng nhau, 2 bên phải lớn hơn (làm tròn như server để phần trăm không lệch).
+function compareAnswer(item) {
+  const [left, right] = [item.left, item.right].map((text) => Math.round(mathValue(text) * 1000) / 1000);
+  return left > right ? 0 : left === right ? 1 : 2;
 }
 
 // ---- Âm thanh Nhớ tiếng chuông: tạo bằng WebAudio (không tải file), tắt khi trang đang tắt tiếng ----
@@ -270,12 +386,18 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     onDaily(dailyStatus());
   }
 
-  // Đề hôm nay của thành viên: còn mấy trò, chuỗi ngày (tính tới hôm qua khi hôm nay chưa xong), số người đã làm.
-  // null với khách (điểm không lưu nên không nhắc).
+  // 5 trò của đề hôm nay (server chọn theo ngày) và các trò còn lại của kho (luyện thêm, không tính điểm).
+  const todayGames = () => (Array.isArray(view?.games) ? view.games.filter((game) => POOL.includes(game)) : FALLBACK_GAMES);
+  const extraGames = () => POOL.filter((game) => !todayGames().includes(game));
+  const isExtra = (game) => game !== 'iq' && game !== 'duel' && !todayGames().includes(game);
+
+  // Đề hôm nay của thành viên: còn mấy trò, chuỗi ngày (tính tới hôm qua khi hôm nay chưa xong), số người đã làm, tên
+  // các trò hôm nay. null với khách (điểm không lưu nên không nhắc).
   function dailyStatus() {
     if (!view?.me || !account()) return null;
-    const done = GAMES.filter((game) => view.me.today?.[game] !== undefined).length;
-    return { day: view.day, done, left: GAMES.length - done, streak: view.me.streak || 0, players: view.players || 0 };
+    const games = todayGames();
+    const done = games.filter((game) => view.me.today?.[game] !== undefined).length;
+    return { day: view.day, done, left: games.length - done, streak: view.me.streak || 0, players: view.players || 0, games: games.map((game) => tr(`game.${game}`)) };
   }
 
   // Lời nhắc quay lại (trang hiện thành thông báo trên điện thoại): giữ chuỗi ngày, còn mấy trò, hoặc đề mới đã mở.
@@ -286,12 +408,13 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       return { title: tr('remind.streakTitle', { n: status.streak }), text: tr('remind.streakText', { left: status.left, next: status.streak + 1 }), actionLabel };
     }
     if (status.done > 0) return { title: tr('remind.leftTitle', { left: status.left }), text: tr('remind.leftText'), actionLabel };
-    return { title: tr('remind.newTitle'), text: status.players > 0 ? tr('remind.newPlayers', { n: status.players }) : tr('remind.newText'), actionLabel };
+    const games = (status.games || []).join(', ');
+    return { title: tr('remind.newTitle'), text: status.players > 0 ? tr('remind.newPlayers', { n: status.players, games }) : tr('remind.newText', { games }), actionLabel };
   }
 
   const errorText = (code) => (code && tr(`err.${code}`) !== `err.${code}` ? tr(`err.${code}`) : tr('error'));
   const todayScores = () => (account() ? view?.me?.today || {} : guestToday);
-  const nextGame = () => GAMES.find((game) => todayScores()[game] === undefined) || null;
+  const nextGame = () => todayGames().find((game) => todayScores()[game] === undefined) || null;
   const seconds = (ms) => {
     const total = Math.ceil(ms / 1000);
     return total >= 60 ? `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}` : tr('seconds', { s: total });
@@ -333,7 +456,8 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
   function dailyPage() {
     const parts = [note(tr('daily.intro'))];
     const scores = todayScores();
-    const done = GAMES.filter((game) => scores[game] !== undefined);
+    const games = todayGames();
+    const done = games.filter((game) => scores[game] !== undefined);
     const total = done.reduce((sum, game) => sum + scores[game], 0);
     const summary = el('div', 'brain-summary');
     summary.append(el('b', '', tr('daily.total', { points: total })));
@@ -346,23 +470,31 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       parts.push(note(tr('daily.reset', { time }), 'brain-small'));
     }
     if (!account()) parts.push(signInRow(tr('daily.guest')));
-    const list = el('div', 'brain-games');
-    for (const game of GAMES) {
-      const card = button('brain-game', undefined, () => {
+    const card = (game, extra) => {
+      const node = button('brain-game', undefined, () => {
         screen = { type: 'howto', game };
         render();
       });
-      card.dataset.game = game;
+      node.dataset.game = game;
       const text = el('span', 'brain-game-text');
       text.append(el('b', '', tr(`game.${game}`)), el('small', '', tr(`skill.${game}`)));
-      const status = scores[game] !== undefined ? el('span', 'brain-game-done', tr('daily.done', { points: scores[game] })) : el('span', 'brain-game-play', `${tr('daily.play')} ›`);
-      card.append(el('span', 'brain-game-icon', ICONS[game]), text, status);
-      list.append(card);
-    }
+      const status = extra ? el('span', 'brain-game-play', `${tr('extra.play')} ›`)
+        : scores[game] !== undefined ? el('span', 'brain-game-done', tr('daily.done', { points: scores[game] })) : el('span', 'brain-game-play', `${tr('daily.play')} ›`);
+      node.append(el('span', 'brain-game-icon', ICONS[game]), text, status);
+      return node;
+    };
+    const list = el('div', 'brain-games');
+    list.append(...games.map((game) => card(game, false)));
     parts.push(list);
-    if (done.length === GAMES.length) {
+    if (done.length === games.length) {
       parts.push(note(tr('result.allDone'), 'brain-done'));
       parts.push(button('brain-share', tr('daily.share'), () => share('daily')));
+    }
+    // Trò không có trong đề hôm nay: chơi để luyện, không tính điểm.
+    if (view) {
+      const more = el('div', 'brain-games extra');
+      more.append(...extraGames().map((game) => card(game, true)));
+      parts.push(el('h3', '', tr('extra.title')), note(tr('extra.intro'), 'brain-small'), more);
     }
     return parts;
   }
@@ -428,7 +560,8 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     hero.append(el('span', 'brain-hero-icon', ICONS[game]), el('b', '', tr(`game.${game}`)), el('small', '', tr(`skill.${game}`)));
     parts.push(hero, note(tr(`howto.${game}`)));
     const before = todayScores()[game];
-    if (account() && before !== undefined) parts.push(note(tr(before >= MAX_POINTS ? 'replay.max' : 'replay.note', { points: before }), 'brain-small'));
+    if (isExtra(game)) parts.push(note(tr('extra.note'), 'brain-small'));
+    else if (account() && before !== undefined) parts.push(note(tr(before >= MAX_POINTS ? 'replay.max' : 'replay.note', { points: before }), 'brain-small'));
     parts.push(button('brain-start', tr('start'), () => start(game)));
     return parts;
   }
@@ -464,7 +597,7 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       return;
     }
     const result = response.data;
-    if (game !== 'iq' && !account() && guestToday[game] === undefined) guestToday[game] = result.points;
+    if (game !== 'iq' && !result.extra && !account() && guestToday[game] === undefined) guestToday[game] = result.points;
     if (game !== 'iq' && result.today && view?.me) view.me.today = result.today;
     if (game !== 'iq' && view?.me) view.me.streak = result.streak;
     screen = { type: 'result', game, round, answers, result };
@@ -571,6 +704,29 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
         el('p', 'brain-code-abc', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'));
       board.replaceChildren(code);
       options.replaceChildren(...item.options.map((value, choice) => pick('brain-option code', value, choice)));
+    } else if (kind === 'fold') {
+      // Các bước gấp (nửa tô đậm lật theo mũi tên qua nếp đỏ) rồi phần đã gấp với lỗ đục.
+      const regions = foldRegions(item.folds);
+      const strip = el('div', 'brain-fold');
+      item.folds.forEach((fold, index) => {
+        const step = el('span', 'brain-fold-step');
+        step.append(foldFrame(regions[index], fold));
+        strip.append(step, el('i', '', '›'));
+      });
+      const punched = el('span', 'brain-fold-step punch');
+      punched.append(foldFrame(regions.at(-1), null, item.holes));
+      strip.append(punched);
+      board.replaceChildren(strip);
+      options.replaceChildren(...item.options.map((cells, choice) => pick('brain-option', paperHoles(cells), choice)));
+    } else if (kind === 'net') {
+      ask.textContent = tr(item.not ? 'net.askNot' : 'net.ask');
+      board.replaceChildren(cubeIcon());
+      options.replaceChildren(...item.options.map((shape, choice) => pick('brain-option', blocks(shape), choice)));
+    } else if (kind === 'mirror') {
+      const frame = el('div', 'brain-mirror');
+      frame.append(mirrorGrid(item.size, item.cells, item.side));
+      board.replaceChildren(frame);
+      options.replaceChildren(...item.options.map((cells, choice) => pick('brain-option', mirrorGrid(item.size, cells), choice)));
     } else {
       board.replaceChildren(el('p', 'brain-terms', `${item.terms.map((value) => value.toLocaleString(locale())).join(', ')}, ?`));
       options.replaceChildren(...item.options.map((value, choice) => pick('brain-option number', value.toLocaleString(locale()), choice)));
@@ -629,8 +785,8 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     return wrap;
   }
 
-  // Tính nhẩm / màu mực: càng nhiều câu đúng trong thời gian càng tốt; đúng / sai báo ngay (trang tự biết đáp án
-  // phép tính và màu mực vì phải vẽ ra; server chấm lại).
+  // Tính nhẩm / màu mực / so nhanh / tìm hình lạ: càng nhiều câu đúng trong thời gian càng tốt; đúng / sai báo ngay
+  // (trang tự biết đáp án phép tính, màu mực, hình lạ vì phải vẽ ra; server chấm lại).
   function speedPlay(game, round) {
     const { items } = round.problem;
     const colors = round.problem.colors || [];
@@ -653,10 +809,13 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       timer.stop();
     };
     top.append(counter, timer.node);
-    const ask = el('p', 'brain-ask', game === 'stroop' ? tr('stroop.ask') : '');
+    const ask = el('p', 'brain-ask', ['stroop', 'compare', 'search'].includes(game) ? tr(`${game}.ask`) : '');
     const prompt = el('div', `brain-prompt ${game}`);
     const options = el('div', `brain-options ${game}`);
-    wrap.append(top, ask, prompt, options);
+    // So nhanh / tìm hình lạ chạm thẳng vào hai vế / bảng hình nên không có ô đề riêng; khung chớp đúng / sai là bảng.
+    const board = game === 'compare' || game === 'search';
+    const flash = board ? options : prompt;
+    wrap.append(top, ask, ...(board ? [] : [prompt]), options);
     if (game === 'stroop') {
       options.append(...colors.map((color, choice) => {
         const pickButton = button('brain-option color', undefined, () => choose(choice));
@@ -672,6 +831,22 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       if (game === 'math') {
         prompt.textContent = item.text;
         options.replaceChildren(...item.options.map((value, choice) => button('brain-option number', String(value), () => choose(choice))));
+      } else if (game === 'compare') {
+        const side = (text, choice) => {
+          const node = button('brain-option compare-side', undefined, () => choose(choice));
+          node.append(el('span', '', text));
+          return node;
+        };
+        const equal = button('brain-option compare-equal', '=', () => choose(1));
+        equal.setAttribute('aria-label', tr('compare.equal'));
+        options.replaceChildren(side(item.left, 0), equal, side(item.right, 2));
+      } else if (game === 'search') {
+        options.style.setProperty('--n', String(item.size));
+        options.replaceChildren(...Array.from({ length: item.size * item.size }, (_, cell) => {
+          const node = button('brain-option search-cell', undefined, () => choose(cell));
+          node.append(searchGlyph(item, cell === item.odd));
+          return node;
+        }));
       } else {
         // Câu khó đổi luật bất ngờ: 🖌 chọn màu mực, 🔤 chọn theo chữ.
         ask.textContent = tr(item.mode === 'word' ? 'stroop.cueWord' : 'stroop.cueInk');
@@ -684,12 +859,15 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       if (over) return;
       const item = items[index];
       answers.push(choice);
-      const ok = game === 'math' ? item.options[choice] === mathValue(item.text) : choice === (item.mode === 'word' ? item.word : item.ink);
+      const ok = game === 'math' ? item.options[choice] === mathValue(item.text)
+        : game === 'compare' ? choice === compareAnswer(item)
+          : game === 'search' ? choice === item.odd
+            : choice === (item.mode === 'word' ? item.word : item.ink);
       if (ok) right += 1;
       else wrong += 1;
-      prompt.classList.remove('good', 'bad');
-      void prompt.offsetWidth;
-      prompt.classList.add(ok ? 'good' : 'bad');
+      flash.classList.remove('good', 'bad');
+      void flash.offsetWidth;
+      flash.classList.add(ok ? 'good' : 'bad');
       index += 1;
       if (index >= items.length) {
         timer.stop();
@@ -785,6 +963,220 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     return wrap;
   }
 
+  // Nhớ ô sáng: các ô sáng lên rồi tắt, chạm lại đúng các ô đó (thứ tự tùy ý). Chạm sai một ô là hỏng lượt (mất một
+  // mạng), hiện những ô còn thiếu rồi sang lượt kế; hết mạng hoặc hết lượt thì nộp các ô đã chạm của từng lượt.
+  function gridPlay(round) {
+    const { rounds, lives } = round.problem;
+    const results = [];
+    let index = 0;
+    let left = lives;
+    let phase = 'watch';
+    let taps = [];
+    let lit = new Set();
+    let cells = [];
+    const timers = new Set();
+    const later = (ms, run) => {
+      const id = setTimeout(() => {
+        timers.delete(id);
+        run();
+      }, ms);
+      timers.add(id);
+    };
+    stopActive = () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      phase = 'stopped';
+    };
+    const wrap = el('div', 'brain-play');
+    const top = el('div', 'brain-play-top');
+    const counter = el('b', 'brain-counter');
+    const hearts = el('span', 'brain-lives');
+    top.append(counter, hearts);
+    const status = el('p', 'brain-ask');
+    const board = el('div', 'brain-memgrid');
+    wrap.append(top, status, board);
+    const showLives = () => {
+      hearts.textContent = '♥'.repeat(left) + '♡'.repeat(Math.max(0, lives - left));
+    };
+    const finish = () => submit('grid', round, results);
+    function watch() {
+      phase = 'watch';
+      taps = [];
+      const { size, cells: shown } = rounds[index];
+      lit = new Set(shown);
+      counter.textContent = `${index + 1}/${rounds.length}`;
+      showLives();
+      status.textContent = tr('grid.watch', { n: shown.length });
+      board.style.setProperty('--n', String(size));
+      board.classList.add('locked');
+      cells = Array.from({ length: size * size }, (_, cell) => {
+        const node = button('brain-mem', undefined, () => tap(cell));
+        node.dataset.cell = String(cell);
+        return node;
+      });
+      board.replaceChildren(...cells);
+      later(500, () => shown.forEach((cell) => cells[cell].classList.add('lit')));
+      later(500 + 1_100 + shown.length * 130, () => {
+        shown.forEach((cell) => cells[cell].classList.remove('lit'));
+        phase = 'input';
+        board.classList.remove('locked');
+        status.textContent = tr('grid.turn', { n: shown.length });
+      });
+    }
+    function tap(cell) {
+      if (phase !== 'input' || taps.includes(cell)) return;
+      taps.push(cell);
+      if (lit.has(cell)) {
+        cells[cell].classList.add('found');
+        if (taps.length < lit.size) return;
+        results.push([...taps]);
+        phase = 'wait';
+        status.textContent = tr('grid.ok');
+        later(800, next);
+        return;
+      }
+      cells[cell].classList.add('miss');
+      for (const other of lit) if (!taps.includes(other)) cells[other].classList.add('missed');
+      results.push([...taps]);
+      left -= 1;
+      phase = 'wait';
+      showLives();
+      status.textContent = tr(left > 0 ? 'grid.wrong' : 'grid.over');
+      later(1_500, left > 0 ? next : finish);
+    }
+    function next() {
+      index += 1;
+      if (index >= rounds.length) finish();
+      else watch();
+    }
+    watch();
+    return wrap;
+  }
+
+  // Sudoku: 3 bàn lần lượt; chạm ô trống rồi chạm số (máy tính gõ được số / Backspace). Số trùng hàng / cột / ô khung hiện
+  // đỏ; điền đủ mà không trùng là xong bàn (bài chỉ có một lời giải) thì sang bàn kế. Hết giờ hoặc bấm Nộp bài thì nộp
+  // cả 3 bàn như đang có.
+  function sudokuPlay(round) {
+    const { puzzles } = round.problem;
+    const entries = puzzles.map((puzzle) => [...puzzle.cells]);
+    let index = 0;
+    let selected = -1;
+    let over = false;
+    let locked = false;
+    let advanceTimer = 0;
+    const wrap = el('div', 'brain-play');
+    const top = el('div', 'brain-play-top');
+    const counter = el('b', 'brain-counter');
+    const finish = () => {
+      if (over) return;
+      over = true;
+      submit('sudoku', round, entries);
+    };
+    const timer = timerBar(round.limitMs, finish, seconds);
+    const onKey = (event) => {
+      if (over || sheet.hidden) return;
+      const value = Number(event.key);
+      if (Number.isInteger(value) && value >= 1 && value <= puzzles[index].size) put(value);
+      else if (event.key === 'Backspace' || event.key === 'Delete' || event.key === '0') put(0);
+      else return;
+      event.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+    stopActive = () => {
+      over = true;
+      timer.stop();
+      clearTimeout(advanceTimer);
+      document.removeEventListener('keydown', onKey);
+    };
+    top.append(counter, timer.node);
+    const status = el('p', 'brain-ask');
+    const board = el('div', 'brain-sudoku');
+    const pad = el('div', 'brain-sudoku-pad');
+    const nextButton = button('chip brain-skip', '', () => advance());
+    wrap.append(top, status, board, pad, nextButton);
+    let cells = [];
+    const peers = (a, b) => {
+      const { size, rows, cols } = puzzles[index];
+      const [ra, ca, rb, cb] = [Math.floor(a / size), a % size, Math.floor(b / size), b % size];
+      return ra === rb || ca === cb || (Math.floor(ra / rows) === Math.floor(rb / rows) && Math.floor(ca / cols) === Math.floor(cb / cols));
+    };
+    function clashes() {
+      const values = entries[index];
+      const bad = new Set();
+      for (let a = 0; a < values.length; a += 1) {
+        if (!values[a]) continue;
+        for (let b = a + 1; b < values.length; b += 1) {
+          if (values[a] === values[b] && peers(a, b)) {
+            bad.add(a);
+            bad.add(b);
+          }
+        }
+      }
+      return bad;
+    }
+    function paint() {
+      const values = entries[index];
+      const given = puzzles[index].cells;
+      const bad = clashes();
+      cells.forEach((node, cell) => {
+        if (!given[cell]) node.textContent = values[cell] ? String(values[cell]) : '';
+        node.classList.toggle('selected', cell === selected);
+        node.classList.toggle('conflict', bad.has(cell));
+        node.classList.toggle('same', Boolean(values[cell]) && selected >= 0 && cell !== selected && values[selected] === values[cell]);
+      });
+    }
+    function show() {
+      const { size, rows, cols, cells: given } = puzzles[index];
+      locked = false;
+      selected = given.findIndex((value) => !value);
+      counter.textContent = tr('sudoku.count', { n: index + 1, total: puzzles.length });
+      status.textContent = tr('sudoku.ask', { n: size });
+      board.classList.remove('solved');
+      board.style.setProperty('--n', String(size));
+      cells = given.map((value, cell) => {
+        const node = button(value ? 'brain-sd given' : 'brain-sd', value ? String(value) : '', value ? undefined : () => {
+          selected = cell;
+          paint();
+        });
+        const [row, col] = [Math.floor(cell / size), cell % size];
+        if ((col + 1) % cols === 0 && col < size - 1) node.classList.add('edge-r');
+        if ((row + 1) % rows === 0 && row < size - 1) node.classList.add('edge-b');
+        return node;
+      });
+      board.replaceChildren(...cells);
+      const keys = Array.from({ length: size }, (_, value) => button('brain-sd-key', String(value + 1), () => put(value + 1)));
+      const erase = button('brain-sd-key erase', '⌫', () => put(0));
+      erase.setAttribute('aria-label', tr('sudoku.erase'));
+      pad.replaceChildren(...keys, erase);
+      nextButton.textContent = index < puzzles.length - 1 ? tr('sudoku.next') : tr('iq.submit');
+      paint();
+    }
+    function put(value) {
+      if (over || locked || selected < 0 || puzzles[index].cells[selected]) return;
+      entries[index][selected] = value;
+      paint();
+      if (entries[index].every(Boolean) && !clashes().size) {
+        locked = true;
+        status.textContent = tr('sudoku.solved');
+        board.classList.add('solved');
+        advanceTimer = setTimeout(advance, 900);
+      }
+    }
+    function advance() {
+      if (over) return;
+      clearTimeout(advanceTimer);
+      if (index >= puzzles.length - 1) {
+        timer.stop();
+        finish();
+        return;
+      }
+      index += 1;
+      show();
+    }
+    show();
+    return wrap;
+  }
+
   // ---- Kết quả ----
   // Dải chấm ✓ / ✗ / – cho từng câu (ma trận, dãy số, test).
   function reviewDots(answers, solution) {
@@ -803,19 +1195,21 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
     const hero = el('div', 'brain-hero');
     hero.append(el('span', 'brain-hero-icon', badge), el('b', 'brain-big', tr('result.points', { points: result.points })), el('small', '', tr(`game.${game}`)));
     parts.push(hero);
-    // So với người chơi "hôm nay": bỏ khi bài được tính cho hôm qua (bắt đầu trước giờ đổi đề).
-    if (!result.pastDay) parts.push(note(result.percent === null ? tr('result.first') : tr('result.percent', { n: result.percent }), 'brain-percent'));
+    // So với người chơi "hôm nay": bỏ khi bài được tính cho hôm qua (bắt đầu trước giờ đổi đề) và khi luyện thêm.
+    if (!result.pastDay && !result.extra) parts.push(note(result.percent === null ? tr('result.first') : tr('result.percent', { n: result.percent }), 'brain-percent'));
     // Thành viên giữ điểm cao nhất trong ngày: lần đầu / kỷ lục mới thì lưu, thấp hơn thì nhắc điểm đang giữ.
     const best = Number.isInteger(result.best) ? result.best : result.today?.[game];
     const record = result.saved && Number.isInteger(result.previous);
     // Đề bắt đầu trước giờ đổi đề, nộp sau đó (pastDay): điểm tính cho ngày của đề.
-    const saveNote = !account() || result.practice ? tr('result.guest')
+    const saveNote = result.extra ? tr('result.extra') : !account() || result.practice ? tr('result.guest')
       : result.pastDay ? (result.saved ? tr('result.pastDay') : tr('result.pastDayKept', { points: best }))
         : record ? tr('result.record', { previous: result.previous })
           : !result.saved && best !== undefined ? tr('result.kept', { points: best }) : tr('result.saved');
     parts.push(note(saveNote, record && !result.pastDay ? 'brain-done' : 'brain-small'));
     if (game === 'bells') parts.push(note(tr('result.bells', { n: result.correct })));
-    else if (game === 'math' || game === 'stroop') parts.push(note(tr('result.speed', { right: result.correct, wrong: result.wrong })));
+    else if (game === 'grid') parts.push(note(tr('result.grid', { n: result.correct, total: result.total, cells: result.cells ?? result.points })));
+    else if (game === 'sudoku') parts.push(note(tr('result.sudoku', { right: result.correct, total: result.total, solved: result.solved ?? 0 })));
+    else if (SPEED_GAMES.includes(game)) parts.push(note(tr('result.speed', { right: result.correct, wrong: result.wrong })));
     else {
       parts.push(note(tr('result.quiz', { right: result.correct, total: result.solution.length })));
       parts.push(reviewDots(answers, result.solution));
@@ -951,7 +1345,8 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
         g.textAlign = 'center';
       } else {
         const scores = todayScores();
-        const total = GAMES.reduce((sum, game) => sum + (scores[game] || 0), 0);
+        const games = todayGames();
+        const total = games.reduce((sum, game) => sum + (scores[game] || 0), 0);
         g.font = `600 70px ${sans}`;
         g.fillText(`🧠 ${tr('card.daily')}`, 540, 520);
         g.font = `500 44px ${sans}`;
@@ -964,7 +1359,7 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
         g.fillStyle = '#f3e6cc';
         g.fillText('/ 500', 540, 950);
         if (view?.me?.streak) g.fillText(tr('daily.streak', { n: view.me.streak }), 540, 1040);
-        GAMES.forEach((game, index) => {
+        games.forEach((game, index) => {
           const y = 1140 + index * 92;
           const value = scores[game] || 0;
           g.textAlign = 'left';
@@ -1388,10 +1783,12 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
       if (game === 'duel') {
         parts.push(head(`🧩 ${tr('duel.title')}`, cancelDuel), duelLine());
       } else parts.push(head(game === 'iq' ? tr('card.iq') : tr(`game.${game}`), quit));
-      if (account() && Number.isInteger(round.previous)) {
+      if (round.extra) parts.push(note(tr('extra.badge'), 'brain-small'));
+      else if (account() && Number.isInteger(round.previous)) {
         parts.push(note(tr(round.previous >= MAX_POINTS ? 'replay.max' : 'replay.badge', { points: round.previous }), 'brain-small'));
       }
-      parts.push(game === 'bells' ? bellsPlay(round) : game === 'math' || game === 'stroop' ? speedPlay(game, round) : quizPlay(game, round));
+      const play = { bells: bellsPlay, grid: gridPlay, sudoku: sudokuPlay }[game];
+      parts.push(play ? play(round) : SPEED_GAMES.includes(game) ? speedPlay(game, round) : quizPlay(game, round));
       if (game === 'iq' || game === 'duel') parts.push(button('chip brain-submit', tr('iq.submit'), () => submit(game, round, [...liveAnswers])));
     } else if (screen.type === 'duel-wait') {
       parts.push(head(`🧩 ${tr('duel.title')}`, cancelDuel), ...duelWaitPage());

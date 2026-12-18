@@ -316,7 +316,7 @@ function loadStatuesNow({ root, world, buddha, courtyard, shadows = false, rende
         }
       }
       await reveal(...objects);
-      if (courtyard?.proceduralStatues?.arhats) courtyard.proceduralStatues.arhats.visible = false;
+      courtyard?.setArhatScans(objects);
       return 'arhats';
     }));
   }

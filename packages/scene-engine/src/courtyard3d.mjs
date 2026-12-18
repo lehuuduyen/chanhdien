@@ -1042,15 +1042,15 @@ function addArhat(batch, m, item, index = 0) {
   place(new THREE.BoxGeometry(1.2, 0.3, 1.0), m.darkStone, [0, 0.15, 0]);
   place(new THREE.BoxGeometry(1.05, 0.12, 0.88), m.stone, [0, 0.36, 0]);
   // Chân xếp bằng phủ vạt áo và thân áo liền khối.
-  place(new THREE.CapsuleGeometry(0.17, 0.62, 6, 12), body, [0, 0.58, 0.12], { rz: Math.PI / 2, scale: [size, size, size * 0.95] });
-  place(lathe([[0, 0], [0.44, 0], [0.42, 0.14], [0.33, 0.34], [0.3, 0.62], [0.33, 0.78], [0.24, 0.9], [0.1, 0.96], [0, 0.96]], 18), body, [0, 0.46, -0.02], { scale: [size, size, size * 0.82] });
+  place(new THREE.CapsuleGeometry(0.17, 0.62, 3, 8), body, [0, 0.58, 0.12], { rz: Math.PI / 2, scale: [size, size, size * 0.95] });
+  place(lathe([[0, 0], [0.44, 0], [0.42, 0.14], [0.33, 0.34], [0.3, 0.62], [0.33, 0.78], [0.24, 0.9], [0.1, 0.96], [0, 0.96]], 10), body, [0, 0.46, -0.02], { scale: [size, size, size * 0.82] });
   // Đầu tròn, tai dài, mặt.
-  place(new THREE.SphereGeometry(0.21, 16, 12), body, [0, 1.62, 0]);
-  place(new THREE.SphereGeometry(0.212, 18, 10, Math.PI * 1.5 - Math.PI / 3, (Math.PI * 2) / 3, Math.PI * 0.3, Math.PI * 0.42), m.arhatFace, [0, 1.62, 0], { ry: Math.PI });
-  for (const side of [-1, 1]) place(new THREE.CapsuleGeometry(0.035, 0.12, 4, 8), body, [side * 0.21, 1.58, -0.01]);
+  place(new THREE.SphereGeometry(0.21, 10, 7), body, [0, 1.62, 0]);
+  place(new THREE.SphereGeometry(0.212, 8, 5, Math.PI * 1.5 - Math.PI / 3, (Math.PI * 2) / 3, Math.PI * 0.3, Math.PI * 0.42), m.arhatFace, [0, 1.62, 0], { ry: Math.PI });
+  for (const side of [-1, 1]) place(new THREE.CapsuleGeometry(0.035, 0.12, 2, 5), body, [side * 0.21, 1.58, -0.01]);
   // Tay theo tư thế.
   const pose = index % 5;
-  const arm = (side, local, rx, rz) => place(new THREE.CapsuleGeometry(0.07, 0.34, 4, 8), body, local.map((value, axis) => (axis === 0 ? value * side : value)), { rx, rz: rz * side });
+  const arm = (side, local, rx, rz) => place(new THREE.CapsuleGeometry(0.07, 0.34, 2, 6), body, local.map((value, axis) => (axis === 0 ? value * side : value)), { rx, rz: rz * side });
   if (pose === 0) {
     // Thiền định: hai tay đặt trong lòng, bình bát.
     arm(-1, [0.2, 0.98, 0.18], 1.1, 0.4);
@@ -2896,6 +2896,7 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
     light.position.copy(position);
     light.position.y += 0.35;
     light.castShadow = false;
+    light.visible = false;
     light.userData.phase = index * 2.1;
     scene3d.add(light);
     return light;
@@ -2924,8 +2925,18 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
   const animals = data.animals?.length ? buildAnimals({ root, animals: data.animals, walk: world.walk }) : null;
   const koiDummy = new THREE.Object3D();
   let outside = 0;
+  let lowDetail = false;
+  let arhatScans = [];
+  function syncArhats() {
+    proceduralStatues.arhats.visible = lowDetail || arhatScans.length === 0;
+    for (const object of arhatScans) object.visible = !lowDetail;
+  }
   return {
     proceduralStatues,
+    setArhatScans(objects) {
+      arhatScans = objects;
+      syncArhats();
+    },
     animals,
     benchPickables,
     // Xích đu / cầu tuột: [{ id, kind, pivots }] (ghế xích đu để engine đu theo người ngồi).
@@ -2974,7 +2985,10 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
     // biên dịch lại shader, đứng hình vài giây): thu khung chụp bóng về rỗng, vẽ một lần cho sạch bóng rồi thôi vẽ.
     // Máy yếu (renderer tự hạ chất lượng): bớt chi tiết không quan trọng.
     setLowDetail(on) {
+      lowDetail = Boolean(on);
       flowerGarden?.setLowDetail?.(on);
+      syncArhats();
+      for (const { drop } of sprays) drop.visible = !lowDetail;
     },
     setShadows(on, mapSize = touch ? 512 : 1024) {
       const camera = sun.shadow.camera;
@@ -3006,11 +3020,17 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
       sun.intensity = 2.1 * outside * grade.sunFactor;
       skyFill.intensity = 0.9 * outside * grade.fillFactor;
       const shimmer = outside * grade.lamp;
-      for (const entry of rankedLightSites) entry.distance = camera.position.distanceToSquared(entry.site);
-      rankedLightSites.sort((a, b) => a.distance - b.distance);
+      const glowOn = grade.lamp > 0.01;
+      if (glowOn) {
+        for (const entry of rankedLightSites) entry.distance = camera.position.distanceToSquared(entry.site);
+        rankedLightSites.sort((a, b) => a.distance - b.distance);
+      }
       const move = Math.min(1, dt * 4);
       for (let index = 0; index < nightLights.length; index += 1) {
         const light = nightLights[index];
+        // PointLight cường độ 0 vẫn được tính trong shader nếu còn visible.
+        light.visible = glowOn && (!lowDetail || index < 2);
+        if (!light.visible) continue;
         const target = rankedLightSites[index]?.site;
         if (target) light.position.lerp(target, move);
         const flicker = 1 + Math.sin(time / 780 + light.userData.phase) * 0.035;
@@ -3019,6 +3039,8 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
       }
       nightFill.intensity = 0.9 * shimmer;
       for (const glow of lanternGlowSprites) {
+        glow.visible = !lowDetail || (glowOn && glow.position.distanceToSquared(camera.position) < 30 ** 2);
+        if (!glow.visible) continue;
         const pulse = 1 + shimmer * Math.sin(time / 520 + glow.userData.phase) * 0.09;
         const size = glow.userData.baseScale * pulse;
         glow.scale.set(size, size, 1);
@@ -3058,6 +3080,7 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
       flowerGarden?.update(dt, time, camera);
       wishGarden?.update(time, shimmer);
       for (const spray of sprays) {
+        if (!spray.drop.visible) continue;
         const k = ((time / 1_600) + spray.phase) % 1;
         const reach = 0.25 + k * 0.85;
         spray.drop.position.set(
@@ -3068,7 +3091,7 @@ export function buildCourtyard({ root, scene3d, renderer, camera, world, themeBa
       }
       if (fountainWater) fountainWater.material.opacity = 0.78 + Math.sin(time / 700) * 0.04;
       smokeTimer += dt;
-      if (smokeTimer > 0.45 && smoke.length < MAX_SMOKE) {
+      if (!lowDetail && smokeTimer > 0.45 && smoke.length < MAX_SMOKE) {
         smokeTimer = 0;
         const puff = new THREE.Sprite(smokeMaterial);
         puff.position.copy(smokeOrigin).add(new THREE.Vector3((Math.random() - 0.5) * 0.2, 0, (Math.random() - 0.5) * 0.2));

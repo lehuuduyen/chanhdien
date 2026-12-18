@@ -123,7 +123,7 @@ const at = (item, lx, y, lz) => {
 
 // Chỗ trồng: lưới 0,2 m có xê dịch; mỗi luống chia thành mảng (Voronoi quanh vài hạt giống / tầng), mỗi mảng một loài và
 // một màu; điểm lưới được giữ theo mật độ của loài đó (khoảng cách trồng). Thêm lớp lá phủ nền thưa bên dưới.
-export function planFlowers(data) {
+function* flowerPlanSteps(data) {
   const layout = flowerLayout(data);
   const random = seeded(20261108);
   const plantings = Object.fromEntries(Object.keys(PLANTS).map((name) => [name, []]));
@@ -131,7 +131,7 @@ export function planFlowers(data) {
   plantings.fill = [];
   const cover = [];
   const step = 0.2;
-  layout.beds.forEach((bed, index) => {
+  for (const [index, bed] of layout.beds.entries()) {
     const mix = bed.mix || {};
     const tiers = { edge: mix.edge || [], mid: mix.mid || [], back: mix.back || [] };
     // Tầng trống thì mượn tầng kế bên.
@@ -193,9 +193,27 @@ export function planFlowers(data) {
         }
       }
     }
-  });
+    yield;
+  }
   plantings[GROUND_COVER.plant].push(...cover);
   return { layout, plantings };
+}
+
+export function planFlowers(data) {
+  const steps = flowerPlanSteps(data);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+async function planFlowersOverFrames(data) {
+  const steps = flowerPlanSteps(data);
+  let result = steps.next();
+  while (!result.done) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    result = steps.next();
+  }
+  return result.value;
 }
 
 // Nền vườn trên canvas: bãi cỏ cắt sọc trong hàng rào, gốc luống phủ lá (khoét theo lối / quảng trường / hồ),
@@ -470,6 +488,7 @@ export function addFlowerGarden({ root, batch, m, data, lanternGlows }) {
     queueLoad(() => Promise.all(load()).then((placed) => { if (placed.length && placed.every(Boolean)) group.visible = false; }));
   };
   let fillMesh = null;
+  const bedMeshes = [];
   let lowDetail = false;
   const textures = new THREE.TextureLoader();
   const loadTexture = (file) => new Promise((resolve) => {
@@ -534,16 +553,23 @@ export function addFlowerGarden({ root, batch, m, data, lanternGlows }) {
     return mesh;
   };
   if (data.beds?.length) {
-    queueLoad(() => {
-      const { plantings } = planFlowers(data);
+    queueLoad(async () => {
+      const { plantings } = await planFlowersOverFrames(data);
       const names = Object.keys(plantings).filter((name) => plantings[name].length);
       return Promise.all(names.map((name) => loadTexture(PLANTS[name === 'fill' ? FILLER.plant : name].file).then((texture) => {
         if (!texture) return;
-        const mesh = billboards(`flower-sprites-${name}`, texture, plantings[name]);
+        const items = plantings[name];
         if (name === 'fill') {
-          fillMesh = mesh;
-          mesh.visible = !lowDetail;
+          fillMesh = billboards(`flower-sprites-${name}`, texture, items);
+          fillMesh.visible = !lowDetail;
+          return;
         }
+        // Đưa các cây giữ lại lên đầu để giảm instanceCount ngay trên cùng buffer khi máy yếu.
+        const sparse = items.filter((_, index) => index % 3 === 0);
+        const rest = items.filter((_, index) => index % 3 !== 0);
+        const mesh = billboards(`flower-sprites-${name}`, texture, sparse.concat(rest));
+        bedMeshes.push({ mesh, sparseCount: sparse.length, fullCount: items.length });
+        if (lowDetail) mesh.count = sparse.length;
       })));
     });
   }
@@ -604,17 +630,18 @@ export function addFlowerGarden({ root, batch, m, data, lanternGlows }) {
     activate() {
       assetsActive = true;
     },
-    // Máy yếu: bỏ lớp tulip trồng xen (giảm số ảnh hoa phải vẽ chồng lên nhau).
+    // Máy yếu: giữ các loài hoa và luống, giảm số billboard chồng lên nhau.
     setLowDetail(on) {
       lowDetail = Boolean(on);
       if (fillMesh) fillMesh.visible = !lowDetail;
+      for (const { mesh, sparseCount, fullCount } of bedMeshes) mesh.count = lowDetail ? sparseCount : fullCount;
     },
     update(dt, time, camera) {
       wind.uWindTime.value = time / 1_000;
       const distance = camera ? Math.hypot(camera.position.x - middle.x, camera.position.z - middle.z) : 0;
       if (assetsActive && distance < loadReach) startLoads();
       if (!butterflyMesh) return;
-      const near = !camera || distance < reach;
+      const near = !lowDetail && (!camera || distance < reach);
       butterflyMesh.visible = near;
       if (!near) return;
       const seconds = time / 1_000;
