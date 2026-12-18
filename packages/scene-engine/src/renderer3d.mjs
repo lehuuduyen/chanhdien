@@ -366,9 +366,9 @@ export async function createTempleRenderer3D({ canvas, scene: sceneData, onSeatC
   let fps = 0;
   let fpsStart = performance.now();
   let last = performance.now();
-  // Tự hạ chất lượng nếu máy không kịp: sau mỗi 2 giây đo FPS, dưới 28 thì về độ phân giải 1×,
-  // vẫn dưới 22 thì bớt chi tiết trang trí. Màu nhẹ đã là mặc định nên không còn đổi màu đột ngột khi FPS thấp.
-  const quality = { level: 0, windowStart: 0, frames: 0, shadowTrial: touch && courtyard ? 'waiting' : 'done' };
+  // Nếu chạy chậm kéo dài, tắt bóng và hạ xuống 1× trước. Sân chùa có thêm hai mức dưới 1×
+  // và dùng trang trí nhẹ hơn khi độ phân giải 1× vẫn không đủ.
+  const quality = { level: 0, windowStart: 0, frames: 0, slowWindows: 0, shadowTrial: touch && courtyard ? 'waiting' : 'done' };
   function adaptQuality(time) {
     if (document.hidden) return;
     if (!quality.windowStart) quality.windowStart = time;
@@ -394,10 +394,17 @@ export async function createTempleRenderer3D({ canvas, scene: sceneData, onSeatC
       renderer.setPixelRatio(1);
       renderer.setSize(size.width, size.height, false);
       quality.level = 1;
-    } else if (quality.level <= 1 && measured < 22) {
-      // Vườn Hoa: bỏ lớp tulip trồng xen.
-      courtyard?.setLowDetail?.(true);
-      quality.level = 2;
+      quality.slowWindows = 0;
+    } else if (courtyard && quality.level < 3) {
+      // Một nhịp chậm khi tải mô hình chưa đủ để chuyển sang hình ảnh giản lược.
+      quality.slowWindows = measured < 27 ? quality.slowWindows + 1 : 0;
+      if (quality.slowWindows < 2) return;
+      quality.slowWindows = 0;
+      quality.level = quality.level < 2 ? 2 : 3;
+      const ratio = quality.level === 2 ? 0.8 : 0.65;
+      renderer.setPixelRatio(Math.min(renderer.getPixelRatio(), ratio));
+      renderer.setSize(size.width, size.height, false);
+      courtyard.setLowDetail(true);
     }
   }
 
@@ -974,7 +981,7 @@ export async function createTempleRenderer3D({ canvas, scene: sceneData, onSeatC
         paused,
         insets: { ...shownInsets },
         camera: camera.position.toArray().map((value) => Math.round(value * 1000) / 1000),
-        quality: ['màu nhẹ mặc định', 'độ phân giải 1×', 'giảm chi tiết'][quality.level],
+        quality: ['màu nhẹ mặc định', 'độ phân giải 1×', 'giảm chi tiết', 'giảm chi tiết tối đa'][quality.level],
       };
     },
     // Chỉ để đo hiệu năng khi phát triển: bật/tắt đèn chiếu tượng và các mức tốn GPU còn lại.

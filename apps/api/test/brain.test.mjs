@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import { createAccountStore } from '@chanh-dien/accounts';
 import { createSessionToken, internalKey } from '@chanh-dien/session-token';
 import { createBrainStore } from '../brain.mjs';
-import { bellReverse, BELL_START, BRAIN_GAMES, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, DAILY_KINDS, DUEL_ITEMS, gradePuzzle, HARD_LEVEL, HARD_SHARE, IQ_ITEMS, IQ_KINDS, IQ_PER_KIND, IQ_PERCENT_MIN, IQ_PRIOR, IQ_SAMPLE_MIN, iqIndex, NUMFIG_RULES, NUMGRID_RULES, percentileOf, QUIZ_ITEMS, SPEED_ITEMS } from '../brain-puzzles.mjs';
+import {
+  bellReverse, BELL_START, BRAIN_GAMES, BRAIN_GROUPS, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, CUBE_NETS, DAILY_COUNTS, DAILY_KINDS, dailyGames, DUEL_ITEMS,
+  gradePuzzle, GRID_LIVES, GRID_ROUNDS, HARD_LEVEL, HARD_SHARE, HEXOMINOES, IQ_ITEMS, IQ_KINDS, IQ_PER_KIND, IQ_PERCENT_MIN, IQ_PRIOR, IQ_SAMPLE_MIN, iqIndex,
+  LEGACY_DAILY, NUMFIG_RULES, NUMGRID_RULES, PAPER, percentileOf, QUIZ_ITEMS, SPEED_ITEMS, SUDOKU_PLAN,
+} from '../brain-puzzles.mjs';
 import { handleApiRequest } from '../server.mjs';
 
 const SECRET = 'test-secret-with-at-least-thirty-two-characters';
@@ -47,6 +51,26 @@ function setup() {
   };
   return { clock, options, accounts, post, view, play, an, binh };
 }
+
+// Câu trả lời cho mọi trò của kho theo số câu / lượt / ô đúng mong muốn: bells số tiếng nhớ được (ít nhất BELL_START mới
+// có điểm), grid số lượt đầu chạm đúng, sudoku số ô trống đầu tiên điền đúng (theo thứ tự bàn, ô), trò khác số câu đầu
+// chọn đúng (còn lại bỏ qua).
+function answersFor(game, right) {
+  return (solution, problem) => {
+    if (game === 'bells') return right < BELL_START ? [] : (bellReverse(right) ? solution.slice(0, right).reverse() : solution.slice(0, right));
+    if (game === 'grid') return solution.slice(0, right);
+    if (game === 'sudoku') {
+      let left = right;
+      return problem.puzzles.map((puzzle, index) => puzzle.cells.map((value, cell) => {
+        if (value || left <= 0) return value;
+        left -= 1;
+        return solution[index][cell];
+      }));
+    }
+    return solution.map((value, index) => (index < right ? value : null));
+  };
+}
+const previousDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - 24 * 3_600_000).toISOString().slice(0, 10);
 
 // Ma trận: với ô cuối là phương án `option`, mỗi thuộc tính phải theo một luật (cả bảng giống nhau, mỗi hàng giống nhau,
 // mỗi cột giống nhau, mỗi hàng / cột đủ 3 giá trị khác nhau, hoặc số lượng cột 3 = cột 1 + cột 2). Viết riêng ở test,
@@ -157,6 +181,93 @@ function balanceSolutions(item) {
   return solutions;
 }
 
+// Gấp giấy: gấp từng ô của tờ giấy thật (ô ở nửa bị lật thì đổi sang vị trí đối xứng), đục lỗ ở phần cuối; ô nào nằm dưới
+// một lỗ là ô thủng khi mở ra. Không dùng hàm mở giấy của bộ sinh đề.
+function punchedCells(folds, holes) {
+  let [x0, y0, x1, y1] = [0, 0, PAPER, PAPER];
+  const spots = Array.from({ length: PAPER * PAPER }, (_, cell) => [cell % PAPER, Math.floor(cell / PAPER)]);
+  for (const { axis, from } of folds) {
+    if (axis === 'v') {
+      const middle = (x0 + x1) / 2;
+      for (const spot of spots) if (from === 'a' ? spot[0] < middle : spot[0] >= middle) spot[0] = x0 + x1 - 1 - spot[0];
+      [x0, x1] = from === 'a' ? [middle, x1] : [x0, middle];
+    } else {
+      const middle = (y0 + y1) / 2;
+      for (const spot of spots) if (from === 'a' ? spot[1] < middle : spot[1] >= middle) spot[1] = y0 + y1 - 1 - spot[1];
+      [y0, y1] = from === 'a' ? [middle, y1] : [y0, middle];
+    }
+  }
+  assert.ok(spots.every(([x, y]) => x >= x0 && x < x1 && y >= y0 && y < y1), 'mọi ô giấy nằm trong phần đã gấp');
+  assert.ok(holes.every((cell) => cell % PAPER >= x0 && cell % PAPER < x1 && Math.floor(cell / PAPER) >= y0 && Math.floor(cell / PAPER) < y1), 'lỗ đục trên phần đã gấp');
+  return spots.flatMap(([x, y], cell) => (holes.includes(y * PAPER + x) ? [cell] : []));
+}
+
+// Gấp hình hộp: lăn khối lập phương bằng ma trận xoay (khác cách đổi tên mặt của bộ sinh đề); 6 ô chạm đất bằng 6 mặt
+// khác nhau thì gấp được.
+const ROLLS = {
+  '1,0': [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+  '-1,0': [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+  '0,1': [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+  '0,-1': [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+};
+function rollsIntoCube(shape) {
+  const times = (a, b) => a.map((row) => b[0].map((_, col) => row.reduce((sum, value, k) => sum + value * b[k][col], 0)));
+  const key = ([x, y]) => `${x},${y}`;
+  const cells = new Map(shape.map((cell) => [key(cell), cell]));
+  const turn = new Map([[key(shape[0]), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]]]);
+  const queue = [shape[0]];
+  while (queue.length) {
+    const [x, y] = queue.shift();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = key([x + dx, y + dy]);
+      if (!cells.has(next) || turn.has(next)) continue;
+      turn.set(next, times(ROLLS[`${dx},${dy}`], turn.get(key([x, y]))));
+      queue.push([x + dx, y + dy]);
+    }
+  }
+  // Mặt đang chạm đất (theo hệ của khối) = hàng thứ ba của ma trận, đổi dấu.
+  return new Set([...turn.values()].map((matrix) => matrix[2].map((value) => -value).join())).size === 6;
+}
+const shapeKeyOf = (shape) => {
+  const minX = Math.min(...shape.map(([x]) => x));
+  const minY = Math.min(...shape.map(([, y]) => y));
+  return shape.map(([x, y]) => `${x - minX},${y - minY}`).sort().join(';');
+};
+
+// Sudoku: đếm lời giải bằng thử lần lượt từng ô (không dùng hàm giải của bộ sinh đề), dừng ở 2.
+function countSudoku(cells, { size, rows, cols }) {
+  const grid = [...cells];
+  let count = 0;
+  const fits = (index, value) => {
+    const [row, col] = [Math.floor(index / size), index % size];
+    for (let other = 0; other < size * size; other += 1) {
+      if (other === index || grid[other] !== value) continue;
+      const [r, c] = [Math.floor(other / size), other % size];
+      if (r === row || c === col || (Math.floor(r / rows) === Math.floor(row / rows) && Math.floor(c / cols) === Math.floor(col / cols))) return false;
+    }
+    return true;
+  };
+  const visit = (index) => {
+    if (count >= 2) return;
+    if (index === grid.length) {
+      count += 1;
+      return;
+    }
+    if (grid[index]) {
+      visit(index + 1);
+      return;
+    }
+    for (let value = 1; value <= size; value += 1) {
+      if (!fits(index, value)) continue;
+      grid[index] = value;
+      visit(index + 1);
+      grid[index] = 0;
+    }
+  };
+  visit(0);
+  return count;
+}
+
 // Tính nhẩm: tự tính biểu thức (không dùng hàm của bộ sinh đề).
 const mathValue = (text) => Function(`return ${text.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/(\d+)²/g, '($1*$1)').replace(/(\d+)%/g, '($1/100)')}`)();
 
@@ -166,7 +277,7 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
     assert.notDeepEqual(buildPuzzle(game, 12345).problem, buildPuzzle(game, 54321).problem, game);
   }
   for (let seed = 1; seed <= 300; seed += 1) {
-    for (const game of ['iq', 'matrix', 'series', 'duel']) {
+    for (const game of ['iq', 'matrix', 'series', 'duel', 'space']) {
       const { problem, answers } = buildPuzzle(game, seed * 104729);
       problem.items.forEach((item, index) => {
         const where = `${game} seed ${seed} câu ${index} (${item.kind})`;
@@ -236,6 +347,30 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
           assert.equal(item.options.filter((value) => value === answer).length, 1, `${where}: đúng một phương án đúng`);
         }
         if (item.kind === 'series') assert.ok(item.terms.every((value) => Number.isInteger(value) && value >= 0), where);
+        if (item.kind === 'fold') {
+          const punched = punchedCells(item.folds, item.holes).join();
+          const keys = item.options.map((option) => option.join());
+          assert.equal(keys.filter((key) => key === punched).length, 1, `${where}: đúng một tờ giấy mở ra khớp`);
+          assert.equal(keys[answers[index]], punched, where);
+          assert.equal(item.options[answers[index]].length, item.holes.length * 2 ** item.folds.length, `${where}: mỗi nếp gấp nhân đôi số lỗ`);
+        }
+        if (item.kind === 'net') {
+          const folds = item.options.map(rollsIntoCube);
+          assert.equal(folds.filter((value) => value === !item.not).length, 1, `${where}: đúng một hình ${item.not ? 'không ' : ''}gấp được`);
+          assert.equal(folds[answers[index]], !item.not, where);
+          assert.ok(item.options.every((shape) => shape.length === 6), where);
+          assert.equal(new Set(item.options.map(shapeKeyOf)).size, 4, `${where}: 4 hình khác nhau`);
+        }
+        if (item.kind === 'mirror') {
+          const { size, cells, side } = item;
+          const image = cells.map((_, cell) => {
+            const [x, y] = [cell % size, Math.floor(cell / size)];
+            return side === 'right' ? cells[y * size + size - 1 - x] : cells[(size - 1 - y) * size + x];
+          }).join();
+          const keys = item.options.map((option) => option.join());
+          assert.equal(keys.filter((key) => key === image).length, 1, `${where}: đúng một ảnh trong gương`);
+          assert.equal(keys[answers[index]], image, where);
+        }
       });
     }
     // Tính nhẩm: đáp án đúng phép tính; màu mực: đáp án theo luật của câu (màu mực / chữ).
@@ -246,10 +381,64 @@ test('trí tuệ: đề sinh từ seed — cùng seed cùng đề, phương án 
       assert.equal(stroop.answers[index], item.mode === 'word' ? item.word : item.ink);
       if (item.level >= HARD_LEVEL) assert.notEqual(item.word, item.ink, 'câu khó: chữ luôn khác màu mực');
     });
+    // So nhanh: đáp án theo giá trị hai vế (tự tính); câu khó hai vế chênh nhau ít.
+    const compare = buildPuzzle('compare', seed);
+    compare.problem.items.forEach((item, index) => {
+      const [left, right] = [item.left, item.right].map((text) => Math.round(mathValue(text) * 1000) / 1000);
+      assert.ok(Number.isInteger(left) && Number.isInteger(right) && left > 0 && right > 0, `${item.left} | ${item.right}`);
+      assert.equal(compare.answers[index], left > right ? 0 : left === right ? 1 : 2, `${item.left} | ${item.right}`);
+      assert.notEqual(item.left, item.right);
+      if (item.level >= HARD_LEVEL) assert.ok(Math.abs(left - right) <= Math.max(1, Math.round(Math.max(left, right) * 0.07)), `chênh ít: ${item.left} | ${item.right}`);
+    });
+    // Tìm hình lạ: hình lạ nằm trong bảng, bảng lớn dần, khác biệt đúng kiểu.
+    const search = buildPuzzle('search', seed);
+    search.problem.items.forEach((item, index) => {
+      assert.equal(search.answers[index], item.odd);
+      assert.ok(item.odd >= 0 && item.odd < item.size * item.size);
+      assert.ok(index === 0 || item.size >= search.problem.items[index - 1].size, 'bảng không nhỏ lại');
+      if (item.diff === 'mirror') assert.ok(['flag', 'key'].includes(item.glyph), 'lật gương chỉ dùng hình có trái phải');
+      if (item.diff === 'rotate') assert.notEqual(item.value % 360, 0);
+      if (item.diff === 'size') assert.notEqual(item.value, 1);
+    });
   }
 });
 
-test('trí tuệ: 80 % câu khó — Test IQ 24 / 30 (10 loại × 3 câu), Đố hình / Đố số 8 / 10 (5 loại × 2 câu), Tính nhẩm / Màu mực 4 / 5', () => {
+test('trí tuệ: Sudoku — mỗi bàn đúng số ô trống, chỉ một lời giải, lưới đáp án hợp lệ; Nhớ ô sáng đúng số ô mỗi lượt', () => {
+  for (let seed = 1; seed <= 80; seed += 1) {
+    const { problem, answers } = buildPuzzle('sudoku', seed * 7919);
+    assert.equal(problem.puzzles.length, SUDOKU_PLAN.length);
+    problem.puzzles.forEach((puzzle, index) => {
+      const spec = SUDOKU_PLAN[index];
+      const where = `sudoku seed ${seed} bàn ${index}`;
+      assert.deepEqual([puzzle.size, puzzle.rows, puzzle.cols], [spec.size, spec.rows, spec.cols], where);
+      assert.equal(puzzle.cells.filter((value) => !value).length, spec.blanks, `${where}: số ô trống`);
+      const solution = answers[index];
+      assert.ok(puzzle.cells.every((value, cell) => !value || value === solution[cell]), `${where}: ô đề cho khớp lời giải`);
+      const groups = [];
+      for (let k = 0; k < spec.size; k += 1) {
+        groups.push(solution.slice(k * spec.size, (k + 1) * spec.size));
+        groups.push(solution.filter((_, cell) => cell % spec.size === k));
+        groups.push(solution.filter((_, cell) => Math.floor(Math.floor(cell / spec.size) / spec.rows) * (spec.size / spec.cols) + Math.floor((cell % spec.size) / spec.cols) === k));
+      }
+      assert.ok(groups.every((group) => group.length === spec.size && new Set(group).size === spec.size && group.every((value) => value >= 1 && value <= spec.size)), `${where}: lưới đáp án hợp lệ`);
+      assert.equal(countSudoku(puzzle.cells, spec), 1, `${where}: đúng một lời giải`);
+    });
+    const grid = buildPuzzle('grid', seed);
+    assert.equal(grid.problem.lives, GRID_LIVES);
+    grid.problem.rounds.forEach((round, index) => {
+      const [size, count] = GRID_ROUNDS[index];
+      assert.equal(round.size, size);
+      assert.equal(new Set(round.cells).size, count);
+      assert.ok(round.cells.every((cell) => Number.isInteger(cell) && cell >= 0 && cell < size * size));
+    });
+  }
+  // Gấp hình hộp: đủ 35 hình 6 ô, đúng 11 lưới gấp được (cách lăn khối riêng của test cũng ra đúng 11 lưới đó).
+  assert.equal(HEXOMINOES.length, 35);
+  assert.equal(CUBE_NETS.length, 11);
+  assert.deepEqual(HEXOMINOES.filter(rollsIntoCube).map(shapeKeyOf).sort(), CUBE_NETS.map(shapeKeyOf).sort());
+});
+
+test('trí tuệ: 80 % câu khó — Test IQ 24 / 30 (10 loại × 3 câu), Đố hình / Đố số / Không gian 8 / 10, trò tính nhanh 4 / 5', () => {
   const hard = (items) => items.filter((item) => item.level >= HARD_LEVEL).length;
   for (const seed of [1, 99, 4242]) {
     const iq = buildPuzzle('iq', seed).problem.items;
@@ -257,17 +446,17 @@ test('trí tuệ: 80 % câu khó — Test IQ 24 / 30 (10 loại × 3 câu), Đ�
     assert.equal(hard(iq), IQ_ITEMS * HARD_SHARE);
     assert.equal(IQ_KINDS.length * IQ_PER_KIND, IQ_ITEMS);
     for (const kind of IQ_KINDS) assert.equal(iq.filter((item) => item.kind === kind).length, IQ_PER_KIND, kind);
-    for (const game of ['matrix', 'series']) {
+    for (const game of ['matrix', 'series', 'space']) {
       const items = buildPuzzle(game, seed).problem.items;
       assert.equal(items.length, QUIZ_ITEMS);
       assert.equal(hard(items), QUIZ_ITEMS * HARD_SHARE, game);
-      for (const kind of DAILY_KINDS[game]) assert.equal(items.filter((item) => item.kind === kind).length, 2, `${game}: mỗi loại 2 câu (${kind})`);
+      for (const kind of DAILY_KINDS[game]) assert.equal(items.filter((item) => item.kind === kind).length, DAILY_COUNTS[game]?.[kind] ?? 2, `${game}: số câu loại ${kind}`);
       assert.notEqual(items[0].kind === 'rotation' || items[1].kind === 'rotation', true, 'câu dễ không phải xoay hình');
     }
     const duel = buildPuzzle('duel', seed).problem.items;
     assert.deepEqual([duel.length, hard(duel)], [DUEL_ITEMS, 8]);
     assert.deepEqual([...new Set(duel.map((item) => item.kind))].sort(), [...IQ_KINDS].sort(), 'Đấu trí đủ 10 loại');
-    for (const game of ['math', 'stroop']) assert.equal(hard(buildPuzzle(game, seed).problem.items), SPEED_ITEMS * HARD_SHARE, game);
+    for (const game of ['math', 'stroop', 'compare', 'search']) assert.equal(hard(buildPuzzle(game, seed).problem.items), SPEED_ITEMS * HARD_SHARE, game);
   }
   // Dãy số / tính nhẩm có nhiều kiểu câu khó: đếm số "dạng" khác nhau qua nhiều đề.
   const mathShapes = new Set();
@@ -300,43 +489,94 @@ test('trí tuệ: chấm điểm từng trò, lượt gõ ngược của chuông
   assert.deepEqual([graded.points, graded.byKind], [30, Object.fromEntries(IQ_KINDS.map((kind) => [kind, IQ_PER_KIND]))]);
   assert.equal(gradePuzzle('series', seed, [9], 10_000).code, 'INVALID');
   assert.equal(gradePuzzle('series', seed, 'x', 10_000).code, 'INVALID');
+
+  // Nhớ ô sáng: điểm = tổng số ô các lượt đúng; lượt sai mất một mạng rồi chơi tiếp; hết 3 mạng thì dừng; lượt dở thì dừng.
+  const grid = buildPuzzle('grid', seed).answers;
+  const cellsOf = (count) => GRID_ROUNDS.slice(0, count).reduce((sum, [, cells]) => sum + cells, 0);
+  // Một ô không sáng của lượt index.
+  const miss = (index) => [[...Array(GRID_ROUNDS[index][0] ** 2).keys()].find((cell) => !grid[index].includes(cell))];
+  assert.deepEqual(gradePuzzle('grid', seed, grid.slice(0, 5), 60_000).points, cellsOf(5));
+  const all = gradePuzzle('grid', seed, grid, 90_000);
+  assert.deepEqual([all.points, all.correct, all.wrong, all.cells], [100, 12, 0, cellsOf(12)], 'đủ 12 lượt: 102 ô, kẹp 100 điểm');
+  const twoMiss = gradePuzzle('grid', seed, [grid[0], miss(1), grid[2], [grid[3][0], ...miss(3)], grid[4]], 60_000);
+  assert.deepEqual([twoMiss.points, twoMiss.correct, twoMiss.wrong], [3 + 5 + 7, 3, 2], 'lượt sai bỏ qua, lượt sau vẫn tính');
+  const out = gradePuzzle('grid', seed, [miss(0), miss(1), miss(2), grid[3], grid[4]], 60_000);
+  assert.deepEqual([out.points, out.correct, out.wrong], [0, 0, GRID_LIVES], 'hết mạng thì các lượt sau không tính');
+  assert.equal(gradePuzzle('grid', seed, [grid[0], grid[1].slice(0, 2), grid[2]], 60_000).points, 3, 'lượt chạm chưa đủ thì dừng');
+  assert.equal(gradePuzzle('grid', seed, grid, 5_000).code, 'TOO_FAST');
+  assert.equal(gradePuzzle('grid', seed, [[grid[0][0], grid[0][0]]], 60_000).code, 'INVALID', 'chạm trùng ô');
+  assert.equal(gradePuzzle('grid', seed, [[9]], 60_000).code, 'INVALID', 'ô ngoài bảng 3 × 3');
+
+  // Sudoku: trọng số 20 / 35 / 45 theo ô đúng trừ ô sai; ô đề cho không tính; điền sai bị trừ.
+  const sudoku = buildPuzzle('sudoku', seed);
+  const solved = gradePuzzle('sudoku', seed, sudoku.answers, 200_000);
+  assert.deepEqual([solved.points, solved.correct, solved.wrong, solved.solved, solved.total], [100, 47, 0, 3, 47]);
+  const firstOnly = gradePuzzle('sudoku', seed, [sudoku.answers[0]], 60_000);
+  assert.deepEqual([firstOnly.points, firstOnly.solved], [20, 1]);
+  const sloppySudoku = sudoku.problem.puzzles[0].cells.map((value, cell) => value || (sudoku.answers[0][cell] % 4) + 1);
+  const bad = gradePuzzle('sudoku', seed, [sloppySudoku], 60_000);
+  assert.deepEqual([bad.correct, bad.wrong, bad.points], [0, 10, 0], 'điền sai hết: 0 điểm, không âm');
+  assert.equal(gradePuzzle('sudoku', seed, sudoku.answers, 10_000).code, 'TOO_FAST');
+  assert.equal(gradePuzzle('sudoku', seed, [[1, 2, 3]], 60_000).code, 'INVALID');
+  assert.equal(gradePuzzle('sudoku', seed, [sudoku.answers[0].map(() => 7)], 60_000).code, 'INVALID', 'số ngoài 1–4');
+
+  // So nhanh / Tìm hình lạ: đúng +5, sai −5.
+  const compare = buildPuzzle('compare', seed).answers;
+  const quick = gradePuzzle('compare', seed, compare.slice(0, 12).map((value, index) => (index < 2 ? (value + 1) % 3 : value)), 40_000);
+  assert.deepEqual([quick.correct, quick.wrong, quick.points], [10, 2, 40]);
+  assert.equal(gradePuzzle('compare', seed, compare.slice(0, 20), 3_000).code, 'TOO_FAST');
+  const search = buildPuzzle('search', seed).answers;
+  assert.deepEqual(gradePuzzle('search', seed, search.slice(0, 20), 40_000).points, 100);
+  assert.equal(gradePuzzle('search', seed, [36], 40_000).code, 'INVALID');
 });
 
 test('trí tuệ: Đề hôm nay — lần đầu ai cũng cùng đề, chơi lại là đề mới và giữ điểm cao nhất, khách chơi được nhưng không lưu', async () => {
   const { view, play, post, binh, accounts } = setup();
   const seedOf = (roundId) => accounts.database.prepare('SELECT seed FROM brain_rounds WHERE id = ?').get(roundId).seed;
   const first = await view();
-  assert.deepEqual(first.games, BRAIN_GAMES);
+  assert.deepEqual(first.pool, BRAIN_GAMES);
+  assert.equal(first.games.length, BRAIN_GROUPS.length);
+  first.games.forEach((game, index) => assert.ok(BRAIN_GROUPS[index].includes(game), `nhóm ${index}: ${game}`));
   assert.deepEqual([first.me.today, first.me.streak, first.me.bestIq], [{}, 0, null]);
-  const { round, answer } = await play('matrix', (solution) => solution.map((value, index) => (index < 4 ? null : value)));
+  // visual: Đố hình hoặc Không gian (cùng kiểu 10 câu); quick: Tính nhẩm hoặc So nhanh; numbers: Đố số hoặc Sudoku.
+  const [, visual, numbers, quick] = first.games;
+  const { round, answer } = await play(visual, (solution) => solution.map((value, index) => (index < 4 ? null : value)));
   assert.deepEqual([round.practice, round.previous, round.replay], [false, null, false]);
   assert.equal(round.problem.items.length, QUIZ_ITEMS);
   assert.ok(round.problem.items.every((item) => !('answer' in item)));
   const firstPoints = answer.json.points;
   assert.ok(firstPoints > 0 && firstPoints < 100, `lần đầu ${firstPoints} điểm`);
-  assert.deepEqual([answer.status, answer.json.saved, answer.json.previous, answer.json.today], [200, true, null, { matrix: firstPoints }]);
+  assert.deepEqual([answer.status, answer.json.saved, answer.json.previous, answer.json.extra, answer.json.today], [200, true, null, false, { [visual]: firstPoints }]);
   assert.equal(answer.json.solution.length, QUIZ_ITEMS, 'nộp xong mới có đáp án để xem lại');
   // Người khác cùng ngày nhận đúng đề đó.
-  const other = await post('round', { game: 'matrix' }, binh);
+  const other = await post('round', { game: visual }, binh);
   assert.deepEqual(other.json.problem, round.problem);
   // Chơi lại: đề mới (đáp án đề chung đã lộ sau khi nộp), thấp hơn thì giữ điểm cũ.
-  const lower = await play('matrix', () => []);
+  const lower = await play(visual, () => []);
   assert.deepEqual([lower.round.practice, lower.round.previous, lower.round.replay], [false, firstPoints, true]);
   assert.notDeepEqual(lower.round.problem, round.problem);
-  assert.deepEqual([lower.answer.json.points, lower.answer.json.saved, lower.answer.json.previous, lower.answer.json.today.matrix], [0, false, firstPoints, firstPoints]);
+  assert.deepEqual([lower.answer.json.points, lower.answer.json.saved, lower.answer.json.previous, lower.answer.json.today[visual]], [0, false, firstPoints, firstPoints]);
   // Cao hơn thì thay điểm cao nhất, Bảng vàng tính theo điểm đó.
-  const higher = await play('matrix', (solution) => solution);
-  assert.deepEqual([higher.round.previous, higher.answer.json.points, higher.answer.json.saved, higher.answer.json.previous, higher.answer.json.today.matrix],
+  const higher = await play(visual, (solution) => solution);
+  assert.deepEqual([higher.round.previous, higher.answer.json.points, higher.answer.json.saved, higher.answer.json.previous, higher.answer.json.today[visual]],
     [firstPoints, 100, true, firstPoints, 100]);
-  const same = await play('matrix', (solution) => solution);
-  assert.deepEqual([same.answer.json.points, same.answer.json.saved, same.answer.json.today.matrix], [100, false, 100]);
+  const same = await play(visual, (solution) => solution);
+  assert.deepEqual([same.answer.json.points, same.answer.json.saved, same.answer.json.today[visual]], [100, false, 100]);
   // Xin hai đề cùng lúc: chỉ đề đầu là đề chung, nộp đề đó xem đáp án rồi chép sang đề kia không được trọn điểm.
-  const opened = [(await post('round', { game: 'math' })).json, (await post('round', { game: 'math' })).json];
+  const opened = [(await post('round', { game: quick })).json, (await post('round', { game: quick })).json];
   assert.deepEqual(opened.map((item) => item.replay), [false, true]);
   assert.notEqual(seedOf(opened[0].roundId), seedOf(opened[1].roundId));
   // Khách: chơi tập, không lưu, không lên Bảng vàng.
-  const guest = await play('series', (solution) => solution, { cookie: null });
+  const guest = await play(numbers, (solution) => solution, { cookie: null, waitMs: 60_000 });
   assert.deepEqual([guest.round.practice, guest.answer.json.points, guest.answer.json.saved, guest.answer.json.today], [true, 100, false, null]);
+  // Trò không có trong đề hôm nay: luyện thêm — đề ngẫu nhiên mỗi lần, không lưu điểm, không có "cao hơn X %".
+  const extraGame = BRAIN_GROUPS[1].find((game) => game !== visual);
+  const extra = await play(extraGame, (solution) => solution);
+  const extraAgain = await play(extraGame, (solution) => solution);
+  assert.deepEqual([extra.round.extra, extra.round.practice, extra.round.previous, extra.round.replay], [true, true, null, false]);
+  assert.notDeepEqual(extra.round.problem, extraAgain.round.problem, 'luyện thêm: đề ngẫu nhiên');
+  assert.deepEqual([extra.answer.json.points, extra.answer.json.saved, extra.answer.json.extra, extra.answer.json.percent, extra.answer.json.today],
+    [100, false, true, null, { [visual]: 100 }]);
   const seen = await view(null);
   assert.equal(seen.me, null);
   assert.deepEqual(seen.board.today, [{ name: 'An', points: 100, games: 1 }]);
@@ -370,17 +610,16 @@ test('trí tuệ: mỗi đề nộp một lần, quá giờ / đề người kh�
 
 test('trí tuệ: chơi lần lượt cả 5 trò, xen chơi lại cao / thấp, người khác và khách — điểm trò cũ không mất', async () => {
   const { view, play, binh } = setup();
-  // Câu trả lời theo số câu đúng mong muốn (bells: số tiếng nhớ được, ít nhất BELL_START mới có điểm).
-  const answersFor = (game, right) => (solution) => (game === 'bells'
-    ? (right < BELL_START ? [] : (bellReverse(right) ? solution.slice(0, right).reverse() : solution.slice(0, right)))
-    : solution.map((value, index) => (index < right ? value : null)));
+  const games = (await view()).games;
   const expected = {};
   const check = async (label, result) => {
     assert.deepEqual(result.answer.json.today, expected, `${label}: today trong câu trả lời`);
     assert.deepEqual((await view()).me.today, expected, `${label}: GET /api/v1/brain`);
   };
-  const steps = [['matrix', 6], ['bells', 7], ['matrix', 3], ['series', 5], ['bells', 12], ['math', 10], ['matrix', 9], ['stroop', 12], ['series', 2], ['math', 14]];
-  for (const [game, right] of steps) {
+  // [nhóm, số câu / lượt / ô đúng]: nhóm 0 trí nhớ, 1 hình, 2 số, 3 tính nhanh, 4 tập trung.
+  const steps = [[1, 6], [0, 7], [1, 3], [2, 5], [0, 12], [3, 10], [1, 9], [4, 12], [2, 2], [3, 14]];
+  for (const [group, right] of steps) {
+    const game = games[group];
     // Người khác và khách chơi xen giữa không ảnh hưởng điểm của mình.
     await play(game, answersFor(game, right), { cookie: binh, waitMs: 40_000 });
     await play(game, answersFor(game, right), { cookie: null, waitMs: 40_000 });
@@ -392,7 +631,7 @@ test('trí tuệ: chơi lần lượt cả 5 trò, xen chơi lại cao / thấp,
     assert.equal(result.answer.json.saved, before === undefined || points > before, `${game} ${right}: saved`);
     await check(`${game} ${right}`, result);
   }
-  assert.deepEqual(Object.keys(expected).sort(), [...BRAIN_GAMES].sort());
+  assert.deepEqual(Object.keys(expected).sort(), [...games].sort());
   const total = Object.values(expected).reduce((sum, value) => sum + value, 0);
   assert.deepEqual((await view()).board.today.find((row) => row.name === 'An'), { name: 'An', points: total, games: 5 });
 });
@@ -403,23 +642,29 @@ test('trí tuệ: qua 0h — đề bắt đầu trước 0h vẫn tính cho ngà
   clock.now = Date.UTC(2026, 10, 21, 7, 55);
   const first = await view();
   assert.deepEqual([first.day, first.nextAt, first.me.yesterday], ['2026-11-20', Date.UTC(2026, 10, 21, 8, 0), { points: 0, games: 0 }]);
-  const matrix = await play('matrix', (solution) => solution, { waitMs: 60_000 });
-  assert.deepEqual([matrix.answer.json.pastDay, matrix.answer.json.today], [false, { matrix: 100 }]);
-  // Đố số mở lúc 23:59, nộp lúc 00:01: vẫn được tính cho ngày 20 (trước đây bị bỏ mà không báo).
+  const [, visual, numbers] = first.games;
+  const full = await play(visual, (solution) => solution, { waitMs: 60_000 });
+  assert.deepEqual([full.answer.json.pastDay, full.answer.json.today], [false, { [visual]: 100 }]);
+  // Trò nhóm số mở lúc 23:59, nộp lúc 00:01: vẫn được tính cho ngày 20 (trước đây bị bỏ mà không báo).
   clock.now = Date.UTC(2026, 10, 21, 7, 59);
-  const late = await play('series', (solution) => solution.map((value, index) => (index < 7 ? value : null)), { waitMs: 120_000 });
+  const late = await play(numbers, answersFor(numbers, 7), { waitMs: 120_000 });
   const lateJson = late.answer.json;
-  assert.deepEqual([late.answer.status, lateJson.points, lateJson.saved, lateJson.best, lateJson.day, lateJson.pastDay, lateJson.today],
-    [200, 70, true, 70, '2026-11-20', true, {}]);
-  // Ngày mới: Đề hôm nay trống, hôm qua còn đủ, mốc đổi ngày kế tiếp.
+  const latePoints = lateJson.points;
+  assert.ok(latePoints > 0 && latePoints < 100, `${numbers}: ${latePoints}`);
+  assert.deepEqual([late.answer.status, lateJson.saved, lateJson.best, lateJson.day, lateJson.pastDay, lateJson.today],
+    [200, true, latePoints, '2026-11-20', true, {}]);
+  // Ngày mới: Đề hôm nay trống (trò của ngày mới), hôm qua còn đủ, mốc đổi ngày kế tiếp.
   const next = await view();
-  assert.deepEqual([next.day, next.me.today, next.me.yesterday, next.nextAt], ['2026-11-21', {}, { points: 170, games: 2 }, Date.UTC(2026, 10, 22, 8, 0)]);
+  assert.deepEqual([next.day, next.me.today, next.me.yesterday, next.nextAt], ['2026-11-21', {}, { points: 100 + latePoints, games: 2 }, Date.UTC(2026, 10, 22, 8, 0)]);
   // Trò đầu tiên của ngày mới là đề chung mới; chỉ tính cho hôm nay.
-  const math = await play('math', (solution) => solution.slice(0, 10));
-  assert.deepEqual([math.round.replay, math.round.previous, math.answer.json.pastDay, math.answer.json.today], [false, null, false, { math: 60 }]);
-  assert.deepEqual((await view()).me.yesterday, { points: 170, games: 2 });
+  const quick = next.games[3];
+  const fast = await play(quick, answersFor(quick, 10));
+  const fastPoints = fast.answer.json.points;
+  assert.deepEqual([fast.round.replay, fast.round.previous, fast.answer.json.pastDay, fast.answer.json.today], [false, null, false, { [quick]: fastPoints }]);
+  assert.deepEqual((await view()).me.yesterday, { points: 100 + latePoints, games: 2 });
   const stored = accounts.database.prepare('SELECT day, game, points FROM brain_daily ORDER BY day, game').all().map((row) => [row.day, row.game, row.points]);
-  assert.deepEqual(stored, [['2026-11-20', 'matrix', 100], ['2026-11-20', 'series', 70], ['2026-11-21', 'math', 60]]);
+  const rows = [['2026-11-20', visual, 100], ['2026-11-20', numbers, latePoints], ['2026-11-21', quick, fastPoints]];
+  assert.deepEqual(stored, rows.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])));
   // Ngày đổi giờ mùa đông (1/11/2026 ở California): mốc 0h vẫn đúng.
   clock.now = Date.UTC(2026, 10, 1, 6, 0);
   assert.equal((await view()).nextAt, Date.UTC(2026, 10, 1, 7, 0));
@@ -427,21 +672,64 @@ test('trí tuệ: qua 0h — đề bắt đầu trước 0h vẫn tính cho ngà
   assert.equal((await view()).nextAt, Date.UTC(2026, 10, 2, 8, 0));
 });
 
-test('trí tuệ: chuỗi ngày làm đủ 5 trò, bỏ một ngày là tính lại', async () => {
-  const { view, play, clock } = setup();
-  const finishDay = async () => {
-    for (const game of BRAIN_GAMES) await play(game, (solution) => (game === 'bells' ? solution.slice(0, BELL_START) : []));
+test('trí tuệ: chuỗi ngày làm đủ 5 trò của đề ngày đó (trò luyện thêm không tính; ngày cũ đủ 5 trò cũ vẫn tính), bỏ một ngày là tính lại', async () => {
+  const { view, play, clock, accounts, binh } = setup();
+  const finishDay = async (cookie) => {
+    for (const game of (await view(cookie)).games) await play(game, answersFor(game, game === 'bells' ? BELL_START : 0), { cookie });
   };
   await finishDay();
   assert.equal((await view()).me.streak, 1);
   clock.now += 24 * 3_600_000;
   assert.equal((await view()).me.streak, 1, 'hôm nay chưa làm vẫn giữ chuỗi tới hôm qua');
+  // Chơi đủ 5 trò luyện thêm (không có trong đề) không thành ngày đủ.
+  const today = (await view()).games;
+  for (const game of BRAIN_GAMES.filter((name) => !today.includes(name))) await play(game, answersFor(game, 0));
+  assert.equal((await view()).me.streak, 1);
   await finishDay();
   assert.equal((await view()).me.streak, 2);
   clock.now += 2 * 24 * 3_600_000;
   assert.equal((await view()).me.streak, 0);
   await finishDay();
   assert.equal((await view()).me.streak, 1);
+  // Ngày trước khi có kho trò (Bình chưa chơi ngày nào): đủ 5 trò cũ là ngày đủ; thiếu một trò thì không.
+  await finishDay(binh);
+  const { day } = await view(binh);
+  const accountId = accounts.database.prepare("SELECT id FROM accounts WHERE username = 'binh.tritue'").get().id;
+  const insert = accounts.database.prepare('INSERT INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, 10, ?, 0)');
+  const [one, two, three] = [previousDay(day), previousDay(previousDay(day)), previousDay(previousDay(previousDay(day)))];
+  for (const game of LEGACY_DAILY) insert.run(accountId, one, game, 'Bình');
+  for (const game of LEGACY_DAILY.slice(1)) insert.run(accountId, three, game, 'Bình');
+  assert.equal((await view(binh)).me.streak, 2);
+  for (const game of LEGACY_DAILY) insert.run(accountId, two, game, 'Bình');
+  assert.equal((await view(binh)).me.streak, 3, 'ngày thiếu một trò cũ chặn chuỗi');
+  assert.deepEqual((await view(binh)).me.yesterday, { points: 50, games: 5 }, 'hôm qua tính 5 trò cũ');
+});
+
+test('trí tuệ: kho trò — mỗi ngày mỗi nhóm một trò, đổi theo ngày, trò nào cũng có ngày được chọn', async () => {
+  const counts = Object.fromEntries(BRAIN_GAMES.map((game) => [game, 0]));
+  for (let seed = 0; seed < 400; seed += 1) {
+    const games = dailyGames(seed * 2_654_435_761);
+    assert.deepEqual(games, dailyGames(seed * 2_654_435_761));
+    games.forEach((game, index) => {
+      assert.ok(BRAIN_GROUPS[index].includes(game));
+      counts[game] += 1;
+    });
+  }
+  for (const [game, count] of Object.entries(counts)) assert.ok(count > 140 && count < 260, `${game} được chọn ${count}/400 ngày`);
+  // API: 30 ngày liên tiếp, trò của ngày đổi theo ngày, ai xem cũng thấy cùng 5 trò.
+  const { view, clock, binh } = setup();
+  const seen = new Set();
+  const sets = new Set();
+  for (let day = 0; day < 30; day += 1) {
+    const mine = await view();
+    assert.deepEqual((await view(binh)).games, mine.games);
+    assert.deepEqual((await view(null)).games, mine.games);
+    for (const game of mine.games) seen.add(game);
+    sets.add(mine.games.join());
+    clock.now += 24 * 3_600_000;
+  }
+  assert.equal(seen.size, BRAIN_GAMES.length, 'trò nào cũng có ngày vào đề');
+  assert.ok(sets.size >= 10, `${sets.size} bộ trò khác nhau trong 30 ngày`);
 });
 
 test('trí tuệ: dữ liệu bài IQ 20 câu cũ được giữ tổng và quy đổi được sang bài 30 câu', () => {

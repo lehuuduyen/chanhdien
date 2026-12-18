@@ -782,6 +782,47 @@ button.chip { cursor: pointer; }
 .brain-code-abc { margin: 2px 0 0; color: #b8a98f; font-size: 11.5px; letter-spacing: .14em; font-family: ui-monospace, Menlo, monospace; text-align: center; overflow-wrap: anywhere; }
 .brain-options.code { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .brain-option.code { font-size: 21px; font-weight: 700; letter-spacing: .12em; font-family: ui-monospace, Menlo, monospace; }
+/* Kho trò của Đề hôm nay: trò luyện thêm (không tính điểm), Không gian (gấp giấy, hình hộp, gương), Nhớ ô sáng, Sudoku,
+   So nhanh, Tìm hình lạ. */
+.brain-games.extra .brain-game { min-height: 54px; background: rgba(255, 255, 255, .03); border-style: dashed; }
+.brain-games.extra .brain-game-icon { width: 38px; height: 38px; font-size: 22px; }
+.brain-games.extra .brain-game-play { color: #c9b6ff; }
+.brain-fold { display: flex; align-items: center; justify-content: center; gap: 3px; width: min(100%, 360px); }
+.brain-fold > i { flex: none; color: #ecbc4c; font-size: 20px; font-style: normal; }
+.brain-fold-step { flex: 0 1 96px; min-width: 0; aspect-ratio: 1; background: rgba(0, 0, 0, .28); border: 1px solid rgba(178, 150, 255, .25); border-radius: 10px; }
+.brain-fold-step.punch { border-color: rgba(236, 188, 76, .65); }
+.brain-options:is(.fold, .net, .mirror) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: center; width: min(100%, 270px); }
+.brain-options:is(.fold, .net, .mirror) .brain-option { aspect-ratio: 1; min-height: 0; padding: 6px; }
+.brain-options.net .brain-option { padding: 12px; }
+.brain-net-cube { width: 56px; height: 56px; }
+.brain-mirror { width: min(52%, 170px); aspect-ratio: 1; padding: 8px; background: rgba(0, 0, 0, .28); border-radius: 14px; }
+.brain-lives { margin-left: auto; color: #f0503f; font-size: 20px; letter-spacing: 3px; }
+.brain-memgrid { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; align-self: center; width: min(100%, 340px); aspect-ratio: 1; padding: 8px; background: rgba(0, 0, 0, .28); border-radius: 16px; }
+.brain-memgrid.locked { pointer-events: none; }
+.brain-mem { min-width: 0; padding: 0; background: rgba(255, 255, 255, .08); border: 1px solid rgba(178, 150, 255, .25); border-radius: 10px; cursor: pointer; touch-action: manipulation; transition: background .12s, box-shadow .12s; -webkit-tap-highlight-color: transparent; }
+.brain-mem:is(.lit, .found) { background: #ecbc4c; border-color: #ffd877; box-shadow: 0 0 18px rgba(236, 188, 76, .55); }
+.brain-mem.miss { background: #e5553f; border-color: #e5553f; animation: brain-bad .35s; }
+.brain-mem.missed { background: rgba(236, 188, 76, .22); outline: 3px solid rgba(236, 188, 76, .85); outline-offset: -5px; }
+.brain-sudoku { display: grid; grid-template-columns: repeat(var(--n, 6), minmax(0, 1fr)); align-self: center; width: min(100%, 330px); aspect-ratio: 1; overflow: hidden; background: rgba(0, 0, 0, .3); border: 2px solid #c9b6ff; border-radius: 10px; }
+.brain-sd { min-width: 0; padding: 0; color: #ffd877; background: rgba(255, 255, 255, .04); border: 0; border-right: 1px solid rgba(178, 150, 255, .22); border-bottom: 1px solid rgba(178, 150, 255, .22); font: inherit; font-size: clamp(18px, 6cqmin, 26px); font-weight: 600; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.brain-sd.given { color: #f3e6cc; background: rgba(255, 255, 255, .11); cursor: default; }
+.brain-sd.edge-r { border-right: 2px solid #c9b6ff; }
+.brain-sd.edge-b { border-bottom: 2px solid #c9b6ff; }
+.brain-sd.same { background: rgba(236, 188, 76, .16); }
+.brain-sd.selected { background: rgba(236, 188, 76, .38); box-shadow: inset 0 0 0 2px #ecbc4c; }
+.brain-sd.conflict { color: #ff7a66; background: rgba(229, 85, 63, .24); }
+.brain-sudoku.solved .brain-sd { background: rgba(63, 192, 138, .26); }
+.brain-sudoku-pad { display: flex; gap: 6px; align-self: center; width: min(100%, 360px); }
+.brain-sd-key { flex: 1; min-width: 0; min-height: 46px; color: var(--fg); background: rgba(255, 255, 255, .08); border: 1px solid rgba(178, 150, 255, .3); border-radius: 12px; font: inherit; font-size: 20px; font-weight: 600; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.brain-sd-key:active { background: rgba(236, 188, 76, .3); }
+.brain-options.compare { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 6px; border-radius: 16px; }
+/* Biểu thức dài nhất 13 ký tự, ví dụ (12 + 16) × 4: giữ trên một dòng. */
+.brain-option.compare-side { display: grid; place-items: center; min-height: 128px; padding: 8px 4px; font-size: clamp(16px, 4.7cqmin, 24px); font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.brain-option.compare-equal { align-self: center; width: 48px; height: 48px; min-height: 0; padding: 0; font-size: 26px; font-weight: 700; border-radius: 50%; }
+.brain-options.search { grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 5px; align-self: center; width: min(100%, 340px); padding: 6px; background: rgba(0, 0, 0, .28); border-radius: 16px; }
+.brain-option.search-cell { aspect-ratio: 1; min-height: 0; padding: 10%; border-radius: 10px; }
+.brain-options.good { animation: brain-good .35s; }
+.brain-options.bad { animation: brain-bad .35s; }
 /* Đố vui: người chơi / người chờ (mình viền vàng), đáp án đúng xanh, chọn sai đỏ. */
 .brain-quiz-people { display: flex; flex-wrap: wrap; gap: 6px; }
 .brain-quiz-people span { padding: 4px 10px; font-size: 12.5px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(178, 150, 255, .25); border-radius: 999px; }
@@ -830,7 +871,7 @@ button.chip { cursor: pointer; }
 .brain-bar-track i { display: block; height: 100%; background: linear-gradient(90deg, #ecbc4c, #ffd877); border-radius: 999px; }
 .brain-bar b { color: #ffd877; font-variant-numeric: tabular-nums; }
 .brain-wait { padding: 40px 0; text-align: center; }
-@media (prefers-reduced-motion: reduce) { .brain-prompt.good, .brain-prompt.bad, .brain-pad.miss { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .brain-prompt.good, .brain-prompt.bad, .brain-pad.miss, .brain-options.good, .brain-options.bad, .brain-mem.miss { animation: none; } }
 /* Menu ⚙ cũ và bảng Đi nhanh khi nằm trong điện thoại: bỏ khung nổi, dàn theo trang. */
 .settings-panel.in-phone { position: static; width: auto; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
 .quick-travel-panel.in-phone { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; background: none; border: 0; box-shadow: none; }
@@ -1461,6 +1502,17 @@ button.chip { cursor: pointer; }
   #stage.view-3d .brain-numfig { width: min(100%, 64cqh); }
   #stage.view-3d .brain-code { gap: 4px; padding: 6px; }
   #stage.view-3d .brain-code-word b { width: 26px; height: 28px; font-size: 17px; }
+  #stage.view-3d .brain-fold { width: min(100%, 76cqh); }
+  #stage.view-3d .brain-options:is(.fold, .net, .mirror) { width: min(100%, 84cqh); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  #stage.view-3d .brain-options:is(.fold, .net, .mirror) .brain-option { padding: 4px; }
+  #stage.view-3d .brain-net-cube { width: 34px; height: 34px; }
+  #stage.view-3d .brain-mirror { width: min(40%, 32cqh); padding: 4px; }
+  #stage.view-3d .brain-memgrid { width: min(100%, 64cqh); gap: 4px; padding: 5px; }
+  #stage.view-3d .brain-sudoku { width: min(100%, 48cqh); }
+  #stage.view-3d .brain-sd { font-size: 17px; }
+  #stage.view-3d .brain-sd-key { min-height: 32px; font-size: 17px; }
+  #stage.view-3d .brain-option.compare-side { min-height: 76px; font-size: 18px; }
+  #stage.view-3d .brain-options.search { width: min(100%, 64cqh); gap: 3px; padding: 4px; }
   #stage.view-3d.typing :is(.view-tools, .room-bar, .quest-dock, .joystick, .emote-bar, .board, .board-toggle, .near-sit, .temple-chore, .pet-actions) { visibility: hidden; }
   #stage.view-3d.in-hall:has(> .lecture:not([hidden])) :is(.board, .board-toggle, .feed) { display: none; }
   .ledger-card { max-height: 100%; }
