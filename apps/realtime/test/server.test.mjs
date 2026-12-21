@@ -1471,10 +1471,16 @@ test('khiêu chiến kéo búa bao: giữ kín lựa chọn tới khi cả hai r
 // Đấu trí: API giả — tạo trận (mỗi bên người một mã đề), trả kết quả theo `results`.
 function fakeBrainApi({ fail = false } = {}) {
   const calls = [];
+  const reported = [];
   const results = { from: { done: false }, to: { done: false } };
   return {
     calls,
+    reported,
     results,
+    result: async (body) => {
+      reported.push(body);
+      return { ok: true, saved: body.players.length };
+    },
     start: async (body) => {
       calls.push(body);
       if (fail) return null;
@@ -1515,6 +1521,11 @@ test('đấu trí: mã đề gửi riêng từng người, kết quả chỉ l�
   const done = last('u-1', 'challenge.state');
   assert.deepEqual([done.result, done.winner], [{ from: { correct: 7, ms: 90_000 }, to: { correct: 7, ms: 80_000 }, total: 10 }, 'to']);
   assert.equal(Object.hasOwn(done, 'duel'), false);
+  // Bảng vàng Đấu trí: báo API một lần, đúng người thắng / thua.
+  assert.deepEqual(api.reported, [{ challengeId: sent.challengeId, players: [
+    { accountId: 'a-11111111', displayName: room.participants.get('u-1').displayName, outcome: -1 },
+    { accountId: 'a-22222222', displayName: room.participants.get('u-2').displayName, outcome: 1 },
+  ] }]);
   for (const id of ['u-1', 'u-2']) {
     for (const message of inbox[id].filter((item) => item.type === 'challenge.state')) assert.equal(parseServerMessage(message).ok, true, JSON.stringify(message));
   }
@@ -1538,12 +1549,15 @@ test('đấu trí: hết giờ thì chốt theo bài đã nộp (bên chưa nộ
   await waitForCondition(() => last('u-1', 'challenge.state').status === 'finished');
   const done = last('u-1', 'challenge.state');
   assert.deepEqual([done.result.from, done.result.to, done.winner], [{ correct: 4, ms: 170_000 }, { correct: 0, ms: 180_000 }, 'from']);
+  assert.deepEqual(api.reported.at(-1).players, [{ accountId: 'a-11111111', displayName: room.participants.get('u-1').displayName, outcome: 1 }], 'bên bot không ghi');
   room.close();
 
-  const broken = socialRoom({ brainDuel: fakeBrainApi({ fail: true }) });
+  const brokenApi = fakeBrainApi({ fail: true });
+  const broken = socialRoom({ brainDuel: brokenApi });
   const again = broken.room.challengeSend('u-1', 'u-2', 'brain');
   broken.room.challengeRespond('u-2', again.challengeId, true);
   await waitForCondition(() => broken.last('u-1', 'challenge.state').status === 'cancelled');
+  assert.equal(brokenApi.reported.length, 0, 'trận hủy không ghi Bảng vàng');
   broken.room.close();
 });
 

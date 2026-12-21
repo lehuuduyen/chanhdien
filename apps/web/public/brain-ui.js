@@ -355,6 +355,9 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
   let view = null;
   let failed = false;
   let tab = 'daily';
+  // Bảng vàng đang xem (today / week / streak / iq / quiz / duel) và trò của đề hôm nay ('' = tổng 5 trò).
+  let boardTab = 'today';
+  let boardGame = '';
   // null = trang chính (tab); { type: 'howto' | 'play' | 'submitting' | 'result', game, … }
   let screen = null;
   let stopActive = () => {};
@@ -520,36 +523,87 @@ export function createBrainUI({ stage, showToast, account, openSignIn, displayNa
   }
 
   // ---- Bảng vàng ----
+  // Nhiều bảng, chọn bằng hàng chip; "Hôm nay" có thêm chip từng trò của đề hôm nay. Dòng của mình tô sáng; ngoài top thì
+  // thêm một dòng hạng của mình ở cuối.
   function boardPage() {
     const parts = [];
-    const medal = (index) => ['🥇', '🥈', '🥉'][index] || `${index + 1}.`;
-    if (view?.me) {
+    const medal = (rank) => ['🥇', '🥈', '🥉'][rank - 1] || `${rank}.`;
+    const me = view?.me;
+    if (me) {
       const mine = el('div', 'brain-summary');
-      const total = Object.values(view.me.today).reduce((sum, value) => sum + value, 0);
+      const total = Object.values(me.today).reduce((sum, value) => sum + value, 0);
       mine.append(el('b', '', `${tr('board.me')}: ${tr('daily.total', { points: total })}`));
-      if (view.me.streak) mine.append(el('span', 'brain-streak', tr('daily.streak', { n: view.me.streak })));
-      if (view.me.bestIq) mine.append(el('span', 'brain-streak', tr('iq.best', { n: view.me.bestIq })));
-      if (view.me.quiz?.wins) mine.append(el('span', 'brain-streak', `🏆 ${tr('board.wins', { n: view.me.quiz.wins })}`));
+      if (me.ranks?.today) mine.append(el('span', 'brain-streak', tr('board.rank', { n: me.ranks.today.rank })));
+      if (me.streak) mine.append(el('span', 'brain-streak', tr('daily.streak', { n: me.streak })));
+      if (me.bestIq) mine.append(el('span', 'brain-streak', tr('iq.best', { n: me.bestIq })));
+      if (me.quiz?.wins) mine.append(el('span', 'brain-streak', `🏆 ${tr('board.wins', { n: me.quiz.wins })}`));
+      if (me.duel?.wins) mine.append(el('span', 'brain-streak', `🧩 ${tr('board.duelWins', { n: me.duel.wins, plays: me.duel.plays })}`));
       parts.push(mine);
     }
-    const section = (title, rows, value, extra) => {
-      parts.push(el('h3', '', title));
-      if (extra) parts.push(note(extra, 'brain-small'));
-      if (!rows?.length) {
-        parts.push(note(tr('board.empty'), 'brain-small'));
-        return;
+    const chips = (className, items, selected, onPick) => {
+      const row = el('div', `brain-board-tabs ${className}`.trim());
+      row.setAttribute('role', 'tablist');
+      for (const [key, label, title] of items) {
+        const item = button('chip', label, () => {
+          onPick(key);
+          render();
+        });
+        item.setAttribute('role', 'tab');
+        item.setAttribute('aria-selected', String(key === selected));
+        if (title) item.title = title;
+        if (title) item.setAttribute('aria-label', title);
+        row.append(item);
       }
-      const list = el('ol', 'brain-board');
-      rows.forEach((row, index) => {
-        const item = el('li');
-        item.append(el('span', 'brain-rank', medal(index)), el('span', 'brain-name', row.name), el('b', '', value(row)));
-        list.append(item);
-      });
-      parts.push(list);
+      return row;
     };
-    section(tr('board.today'), view?.board?.today, (row) => tr('board.points', { n: row.points }), view ? tr('board.players', { n: view.players }) : '');
-    section(tr('board.iq'), view?.board?.iq, (row) => String(row.index));
-    section(tr('board.quiz'), view?.board?.quiz, (row) => tr('board.wins', { n: row.wins }));
+    const BOARDS = ['today', 'week', 'streak', 'iq', 'quiz', 'duel'];
+    if (!BOARDS.includes(boardTab)) boardTab = 'today';
+    parts.push(chips('', BOARDS.map((key) => [key, tr(`board.tab.${key}`)]), boardTab, (key) => {
+      boardTab = key;
+    }));
+    const games = todayGames();
+    if (boardGame && !games.includes(boardGame)) boardGame = '';
+    if (boardTab === 'today') {
+      parts.push(chips('games', [['', tr('board.total')], ...games.map((game) => [game, ICONS[game], tr(`game.${game}`)])], boardGame, (key) => {
+        boardGame = key;
+      }));
+    }
+    const board = view?.board || {};
+    const ranks = me?.ranks || {};
+    const points = (row) => tr('board.points', { n: row.points });
+    const wins = (row) => tr('board.duelWins', { n: row.wins, plays: row.plays });
+    const pick = boardTab === 'today' && boardGame
+      ? { title: `${ICONS[boardGame]} ${tr(`game.${boardGame}`)}`, rows: board.games?.[boardGame], mine: ranks.games?.[boardGame], value: points, note: tr('board.note.game') }
+      : {
+          today: { title: tr('board.today'), rows: board.today, mine: ranks.today, value: points, note: view ? tr('board.players', { n: view.players }) : '' },
+          week: { title: tr('board.week'), rows: board.week, mine: ranks.week, value: points, sub: (row) => tr('board.days', { n: row.days }), note: tr('board.note.week') },
+          streak: { title: tr('board.streak'), rows: board.streak, mine: ranks.streak, value: (row) => tr('board.streakDays', { n: row.days }), note: tr('board.note.streak') },
+          iq: { title: tr('board.iq'), rows: board.iq, mine: ranks.iq, value: (row) => String(row.index), note: tr('board.note.iq') },
+          quiz: { title: tr('board.quiz'), rows: board.quiz, mine: ranks.quiz, value: (row) => tr('board.wins', { n: row.wins }), note: tr('board.note.quiz') },
+          duel: { title: tr('board.duel'), rows: board.duel, mine: ranks.duel, value: wins, note: tr('board.note.duel') },
+        }[boardTab];
+    parts.push(el('h3', '', pick.title));
+    if (pick.note) parts.push(note(pick.note, 'brain-small'));
+    const line = (rank, row, you) => {
+      const item = el('li', you ? 'you' : '');
+      const name = el('span', 'brain-name', row.name);
+      if (pick.sub) name.append(el('small', '', ` · ${pick.sub(row)}`));
+      item.append(el('span', 'brain-rank', medal(rank)), name, el('b', '', pick.value(row)));
+      return item;
+    };
+    const rows = pick.rows || [];
+    if (rows.length) {
+      const list = el('ol', 'brain-board');
+      rows.forEach((row, index) => list.append(line(index + 1, row, row.you)));
+      // Ngoài top: thêm dòng của mình (hạng thật) sau dấu ⋯.
+      if (pick.mine && pick.mine.rank > rows.length) {
+        list.append(el('li', 'gap', '⋯'), line(pick.mine.rank, pick.mine, true));
+      }
+      parts.push(list);
+    } else {
+      parts.push(note(tr('board.empty'), 'brain-small'));
+    }
+    if (me && !pick.mine) parts.push(note(tr('board.notYet'), 'brain-small'));
     return parts;
   }
 
