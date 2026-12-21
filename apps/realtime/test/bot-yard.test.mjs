@@ -7,19 +7,74 @@ import { Room, RoomRegistry } from '../server.mjs';
 
 const botsOf = (room) => [...room.participants.values()].filter((person) => person.bot);
 
-test('addbot chanhdien N: chánh điện theo tiểu bang (đang mở và mở sau) cũng nhận N bot, một nửa ra sân ngay', async () => {
+test('addbot chanhdien N (N > 20): chánh điện theo tiểu bang (đang mở và mở sau) cũng nhận N bot, một nửa ra sân ngay', async () => {
   const registry = new RoomRegistry({ nodeId: 'rt-a', directory: createMemoryDirectory(), botCounts: { thien: 0 } });
   const before = await registry.open('thien-ca-vi-1');
   assert.equal(botsOf(before.room).length, 0);
-  await registry.setBotAllocations({ 'thien-1': 20 }, { replace: false });
-  assert.equal(botsOf(before.room).length, 20);
+  await registry.setBotAllocations({ 'thien-1': 30 }, { replace: false });
+  assert.equal(botsOf(before.room).length, 30);
   assert.ok(botsOf(before.room).filter((bot) => bot.pos).length >= 5, 'có bot đi dạo ngoài sân ngay khi addbot');
-  assert.equal(before.room.botWalkingTarget, 10, 'đông bot thì một nửa ra sân');
+  assert.equal(before.room.botWalkingTarget, 15, 'đông bot thì một nửa ra sân');
   assert.equal(before.room.keepBotsAlive, false, 'phòng tiểu bang không giữ lease chỉ vì bot');
+  assert.equal(before.room.botDrift.online, false, 'số đặt lớn hơn 20: dao động quanh con số đặt như cũ');
 
   const later = await registry.open('thien-az-vi-2');
-  assert.equal(botsOf(later.room).length, 20);
+  assert.equal(botsOf(later.room).length, 30);
   for (const room of registry.rooms.values()) room.close();
+});
+
+test('chánh điện: số người hiện trong phòng (người thật + bot) dao động 10–20, người thật vào thì bot rời dần từng người', async () => {
+  const { THIEN_RULES } = await import('@chanh-dien/room-rules');
+  assert.deepEqual(THIEN_RULES.bots.online, [10, 20]);
+  const registry = new RoomRegistry({ nodeId: 'rt-o', directory: createMemoryDirectory(), botCounts: { thien: 16 } });
+  const { room } = await registry.open('thien-ca-vi-1');
+  try {
+    // BOTS_THIEN = 16 chỉ bật bot: mở phòng với số bot ngẫu nhiên trong 10–20.
+    assert.ok(room.botCount >= 10 && room.botCount <= 20, `mở phòng: ${room.botCount}`);
+    assert.equal(room.botDrift.online, true);
+    const sockets = {};
+    const join = (id) => {
+      sockets[id] = { readyState: WebSocket.OPEN, send() {}, close() {} };
+      room.join(sockets[id], { participantId: id, displayName: id, role: 'guest' });
+    };
+    let now = 1_000_000;
+    const run = (steps, check) => {
+      for (let index = 0; index < steps; index += 1) {
+        const before = room.botCount;
+        room.driftBotCount(now += 60_000, Math.random);
+        assert.ok(Math.abs(room.botCount - before) <= 1, 'mỗi bước chỉ thêm / bớt một bot');
+        check?.(index);
+      }
+    };
+    join('p-1');
+    const bots = botsOf(room).length;
+    assert.ok(bots + 1 >= 10 && bots <= room.botCount, `vào phòng là thấy ngay ít nhất 10 người: ${bots} bot`);
+    for (const id of ['p-2', 'p-3', 'p-4', 'p-5']) join(id);
+    const totals = new Set();
+    // Vài bước đầu bot rời dần cho vừa khoảng mới; sau đó tổng luôn trong 10–20.
+    run(400, (index) => {
+      if (index < 25) return;
+      const total = room.botCount + room.connectedCount;
+      assert.ok(total >= 10 && total <= 20, `tổng ${total}`);
+      totals.add(total);
+    });
+    assert.ok(totals.size > 4, 'con số thật sự dao động');
+    // Người thật đông hơn 20: không còn bot, nhưng vẫn dao động lại khi người thật về bớt.
+    for (let index = 6; index <= 25; index += 1) join(`p-${index}`);
+    run(40);
+    assert.equal(room.botCount, 0);
+    for (let index = 1; index <= 25; index += 1) room.disconnect(`p-${index}`, sockets[`p-${index}`], { left: true });
+    run(40);
+    assert.ok(room.botCount >= 10 && room.botCount <= 20, `về lại khoảng: ${room.botCount}`);
+    // addbot chanhdien 12 vẫn theo khoảng; 0 thì tắt hẳn.
+    await registry.setBotAllocations({ 'thien-1': 12 }, { replace: false });
+    assert.equal(room.botDrift.online, true);
+    assert.ok(room.botCount >= 10 && room.botCount <= 20);
+    await registry.setBotAllocations({ 'thien-1': 0 }, { replace: false });
+    assert.deepEqual([room.botCount, room.botDrift], [0, null]);
+  } finally {
+    for (const item of registry.rooms.values()) item.close();
+  }
 });
 
 function yardRoom() {

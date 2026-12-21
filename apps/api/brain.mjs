@@ -11,7 +11,11 @@
 // đáp án không gửi trình duyệt trước khi nộp, mỗi đề nộp một lần, làm nhanh hơn sức người hoặc quá giờ thì không nhận.
 //   GET  /api/v1/brain                         → { day, nextAt, games, pool, limits, me, board, players } (games: 5 trò hôm
 //                                                  nay; pool: cả kho; nextAt: mốc đổi sang ngày mới theo GARDEN_TIMEZONE;
-//                                                  me.yesterday: { points, games } của hôm qua)
+//                                                  me.yesterday: { points, games } của hôm qua; me.ranks: hạng của mình ở
+//                                                  từng bảng)
+// Bảng vàng (board) nhiều tiêu chí, mỗi bảng top 20 (dòng của mình có you: true): today (tổng Đề hôm nay), games.<trò>
+// (từng trò hôm nay, top 10), week (tổng 7 ngày), streak (chuỗi ngày đang giữ), iq (chỉ số tốt nhất 30 ngày), quiz
+// (ván Đố vui thắng 7 ngày), duel (trận Đấu trí thắng 7 ngày). me.ranks.<bảng> = { rank, ...dòng } kể cả khi ngoài top.
 //   POST /api/v1/brain/round  { game }          → { ok, roundId, game, limitMs, problem, practice, previous, replay, extra }
 //   POST /api/v1/brain/answer { roundId, answers } → daily: { ok, points, correct, wrong, total, solution, percent, saved,
 //                                                  previous, best, day, pastDay, practice, extra, today, streak }
@@ -24,6 +28,8 @@
 //   POST /api/v1/brain/duel { roundId }         → { ok, problem, limitMs, elapsed }
 //   POST /internal/brain/duel { challengeId, from, to } (from / to: { accountId } hoặc { bot: true }) → { ok, rounds, limitMs, total }
 //   GET  /internal/brain/duel?challengeId=…     → { ok, from: { done, correct, ms } | null, to: … }
+//   POST /internal/brain/duel/result { challengeId, players: [{ accountId, displayName, outcome: 1 | 0 | -1 }] } → { ok, saved }
+//                                                  (Bảng vàng Đấu trí; chỉ nhận người có đề trong trận đó)
 // Đố vui nhiều người: máy realtime xin một bộ đề kèm đáp án (giữ ở máy realtime, chỉ phát đề từng câu).
 //   POST /internal/brain/quiz                   → { ok, items: [{ problem, answer }] }
 //   POST /internal/brain/quiz/result { key, players: [{ accountId, displayName, won }] } → { ok, saved } (Bảng vàng Đố vui)
@@ -39,12 +45,20 @@ const ROUND_LIMIT = [40, 60_000];
 const IQ_ROUND_LIMIT = [12, 3_600_000];
 const PRUNE_MS = 24 * 3_600_000;
 const DAY_MS = 24 * 3_600_000;
-const BOARD_LIMIT = 10;
+// Bảng vàng: số dòng mỗi bảng (bảng từng trò hôm nay ngắn hơn), số ngày của bảng tuần.
+const BOARD_LIMIT = 20;
+const GAME_BOARD_LIMIT = 10;
+const WEEK_DAYS = 7;
+// Bảng vàng tính lại khi có điểm mới; quá lâu không ai ghi điểm thì vẫn tính lại (cửa sổ 30 / 7 ngày trôi theo giờ).
+const BOARD_CACHE_MS = 60_000;
 const HISTORY_LIMIT = 10;
 const IQ_SAMPLE_DAYS = 90;
 const IQ_BOARD_DAYS = 30;
 // Bảng vàng Đố vui: số ván thắng trong 7 ngày gần nhất.
 const QUIZ_BOARD_DAYS = 7;
+// Bảng vàng Đấu trí: số trận thắng 7 ngày; kết quả giữ 30 ngày.
+const DUEL_BOARD_DAYS = 7;
+const DUEL_KEEP_DAYS = 30;
 const QUIZ_KEY = /^quiz-[A-Za-z0-9:_-]{1,120}$/;
 // Hiện "cao hơn X % người chơi hôm nay" khi đã có ít nhất ngần ấy người khác làm trò đó.
 const DAILY_PERCENT_MIN = 5;
@@ -124,6 +138,15 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       PRIMARY KEY (game_key, account_id)
     );
     CREATE INDEX IF NOT EXISTS brain_quiz_results_at ON brain_quiz_results (at);
+    CREATE TABLE IF NOT EXISTS brain_duel_outcomes (
+      challenge_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      outcome INTEGER NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (challenge_id, account_id)
+    );
+    CREATE INDEX IF NOT EXISTS brain_duel_outcomes_at ON brain_duel_outcomes (at);
     CREATE INDEX IF NOT EXISTS brain_iq_account ON brain_iq (account_id, at);
   `);
   // Bài cũ có 20 câu; giữ tổng số để quy đổi mẫu so sánh đúng sau khi bài tăng lên 30 câu.
@@ -143,16 +166,14 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       WHERE excluded.points > brain_daily.points`),
     dayScores: db.prepare('SELECT points FROM brain_daily WHERE day = ? AND game = ? AND account_id != ?'),
     playedDays: db.prepare('SELECT day, game FROM brain_daily WHERE account_id = ? ORDER BY day DESC LIMIT 4000'),
-    // games: JSON các trò của đề hôm nay (điểm trò khác — chỉ có ở ngày đổi sang kho trò — không tính).
-    boardToday: db.prepare(`SELECT MAX(display_name) AS name, SUM(points) AS total, COUNT(*) AS games, MAX(at) AS last
-      FROM brain_daily WHERE day = ? AND game IN (SELECT value FROM json_each(?)) GROUP BY account_id ORDER BY total DESC, last ASC LIMIT ?`),
-    playersToday: db.prepare('SELECT COUNT(DISTINCT account_id) AS count FROM brain_daily WHERE day = ? AND game IN (SELECT value FROM json_each(?))'),
+    // Bảng vàng: điểm Đề hôm nay của mọi người trong 7 ngày (từ ngày đầu tới hôm nay).
+    boardRows: db.prepare('SELECT account_id, day, game, points, display_name, at FROM brain_daily WHERE day >= ? AND day <= ?'),
     iqSample: db.prepare('SELECT correct, total FROM brain_iq WHERE at > ?'),
     saveIq: db.prepare('INSERT INTO brain_iq (account_id, display_name, correct, total, iq, ms, at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     iqHistory: db.prepare('SELECT iq, correct, total, ms, at FROM brain_iq WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
     iqBest: db.prepare('SELECT MAX(iq) AS best FROM brain_iq WHERE account_id = ?'),
-    iqBoard: db.prepare(`SELECT MAX(display_name) AS name, MAX(iq) AS best, MIN(at) AS first FROM brain_iq
-      WHERE account_id IS NOT NULL AND at > ? GROUP BY account_id ORDER BY best DESC, first ASC LIMIT ?`),
+    iqBoard: db.prepare(`SELECT account_id, MAX(display_name) AS name, MAX(iq) AS best, MIN(at) AS first FROM brain_iq
+      WHERE account_id IS NOT NULL AND at > ? GROUP BY account_id ORDER BY best DESC, first ASC`),
     insertDuel: db.prepare('INSERT OR IGNORE INTO brain_duels (challenge_id, seed, from_round, to_round, created_at) VALUES (?, ?, ?, ?, ?)'),
     duel: db.prepare('SELECT * FROM brain_duels WHERE challenge_id = ?'),
     duelResult: db.prepare('SELECT correct, ms FROM brain_duel_results WHERE round_id = ?'),
@@ -160,9 +181,15 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     pruneDuels: db.prepare('DELETE FROM brain_duels WHERE created_at < ?'),
     pruneDuelResults: db.prepare('DELETE FROM brain_duel_results WHERE at < ?'),
     saveQuiz: db.prepare('INSERT OR IGNORE INTO brain_quiz_results (game_key, account_id, display_name, won, at) VALUES (?, ?, ?, ?, ?)'),
-    quizBoard: db.prepare(`SELECT MAX(display_name) AS name, SUM(won) AS wins, COUNT(*) AS plays, MIN(at) AS first FROM brain_quiz_results
-      WHERE at > ? GROUP BY account_id HAVING wins > 0 ORDER BY wins DESC, plays ASC, first ASC LIMIT ?`),
+    quizBoard: db.prepare(`SELECT account_id, MAX(display_name) AS name, SUM(won) AS wins, COUNT(*) AS plays, MIN(at) AS first FROM brain_quiz_results
+      WHERE at > ? GROUP BY account_id HAVING wins > 0 ORDER BY wins DESC, plays ASC, first ASC`),
     quizMine: db.prepare('SELECT COALESCE(SUM(won), 0) AS wins, COUNT(*) AS plays FROM brain_quiz_results WHERE account_id = ? AND at > ?'),
+    roundOwner: db.prepare('SELECT account_id FROM brain_rounds WHERE id = ?'),
+    saveDuelOutcome: db.prepare('INSERT OR IGNORE INTO brain_duel_outcomes (challenge_id, account_id, display_name, outcome, at) VALUES (?, ?, ?, ?, ?)'),
+    duelBoard: db.prepare(`SELECT account_id, MAX(display_name) AS name, SUM(outcome = 1) AS wins, COUNT(*) AS plays, MIN(at) AS first
+      FROM brain_duel_outcomes WHERE at > ? GROUP BY account_id HAVING wins > 0 ORDER BY wins DESC, plays ASC, first ASC`),
+    duelMine: db.prepare('SELECT COALESCE(SUM(outcome = 1), 0) AS wins, COUNT(*) AS plays FROM brain_duel_outcomes WHERE account_id = ? AND at > ?'),
+    pruneDuelOutcomes: db.prepare('DELETE FROM brain_duel_outcomes WHERE at < ?'),
   };
   let prunedAt = 0;
   // Đề, trận đấu trí cũ hơn một ngày bị xóa (mỗi giờ dọn một lần).
@@ -172,6 +199,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     query.prune.run(at - PRUNE_MS);
     query.pruneDuels.run(at - PRUNE_MS);
     query.pruneDuelResults.run(at - PRUNE_MS);
+    query.pruneDuelOutcomes.run(at - DUEL_KEEP_DAYS * DAY_MS);
   }
   const today = () => gardenDay(now(), timeZone);
   // Đề hôm nay: mọi người cùng đề trong ngày, không đoán trước được (cần secret của server).
@@ -200,14 +228,14 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
   }
 
   // Chuỗi ngày liên tiếp làm đủ 5 trò của đề ngày đó, tính tới hôm nay (hôm nay chưa xong thì tính tới hôm qua).
-  function streak(accountId) {
+  function streak(accountId, day = today()) {
     const played = new Map();
     for (const row of query.playedDays.all(accountId)) {
       if (!played.has(row.day)) played.set(row.day, new Set());
       played.get(row.day).add(row.game);
     }
-    const days = [...played].filter(([day, games]) => countedGames(day, games).every((game) => games.has(game))).map(([day]) => day);
-    let expected = today();
+    const days = [...played].filter(([date, games]) => countedGames(date, games).every((game) => games.has(game))).map(([date]) => date);
+    let expected = day;
     if (days[0] !== expected) expected = previousDay(expected);
     let count = 0;
     for (const day of days) {
@@ -224,6 +252,134 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     const games = countedGames(day, new Set(rows.map((row) => row.game)));
     return Object.fromEntries(rows.filter((row) => games.includes(row.game)).map((row) => [row.game, row.points]));
   };
+  // ---- Bảng vàng ----
+  // Mỗi bảng giữ cả danh sách đã xếp (để báo hạng của người ngoài top), dòng mang mã tài khoản (không gửi ra ngoài).
+  // Tính lại khi có điểm mới; dữ liệu lớn thì giãn lần tính (lần trước tốn bao lâu thì chờ gấp 20 lần, tối đa 5 giây).
+  let boardCache = null;
+  let boardDirty = true;
+  let boardCost = 0;
+  const markBoard = () => {
+    boardDirty = true;
+  };
+  // Chuỗi ngày của từng người cho Bảng vàng: nhớ theo ngày, tối đa BOARD_CACHE_MS (máy API khác cùng database có thể ghi
+  // điểm); điểm mới của ai qua máy này thì xóa phần nhớ của người đó.
+  const streakCache = new Map();
+  function boardStreak(accountId, day) {
+    const cached = streakCache.get(accountId);
+    if (cached?.day === day && Date.now() - cached.at < BOARD_CACHE_MS) return cached.value;
+    if (streakCache.size > 20_000) streakCache.clear();
+    const value = streak(accountId, day);
+    streakCache.set(accountId, { day, value, at: Date.now() });
+    return value;
+  }
+  const byPoints = (a, b) => b.points - a.points || a.at - b.at;
+  const indexed = (rows) => ({ rows, index: new Map(rows.map((row, rank) => [row.id, rank])) });
+
+  function buildBoards(day) {
+    const games = gamesOf(day);
+    const days = [day];
+    while (days.length < WEEK_DAYS) days.push(previousDay(days.at(-1)));
+    // Người → ngày → trò → điểm; tên lấy theo lần ghi điểm mới nhất.
+    const accounts = new Map();
+    for (const row of query.boardRows.all(days.at(-1), day)) {
+      let account = accounts.get(row.account_id);
+      if (!account) accounts.set(row.account_id, (account = { id: row.account_id, name: row.display_name, at: row.at, days: new Map() }));
+      if (row.at > account.at) Object.assign(account, { name: row.display_name, at: row.at });
+      if (!account.days.has(row.day)) account.days.set(row.day, new Map());
+      account.days.get(row.day).set(row.game, row);
+    }
+    const todayRows = [];
+    const week = [];
+    const streaks = [];
+    const perGame = Object.fromEntries(games.map((game) => [game, []]));
+    for (const { id, name, days: played } of accounts.values()) {
+      let points = 0;
+      let count = 0;
+      let last = 0;
+      const complete = new Set();
+      for (const [date, rows] of played) {
+        // Trò được tính của ngày đó (ngày đổi sang kho trò: ai đã làm đủ 5 trò cũ thì tính 5 trò cũ).
+        const counted = countedGames(date, new Set(rows.keys()));
+        const done = counted.filter((game) => rows.has(game)).map((game) => rows.get(game));
+        if (!done.length) continue;
+        const sum = done.reduce((total, row) => total + row.points, 0);
+        const at = Math.max(...done.map((row) => row.at));
+        points += sum;
+        count += 1;
+        last = Math.max(last, at);
+        if (done.length === counted.length) complete.add(date);
+        if (date === day) todayRows.push({ id, name, points: sum, games: done.length, at });
+      }
+      if (count) week.push({ id, name, points, days: count, at: last });
+      for (const game of games) {
+        const row = played.get(day)?.get(game);
+        if (row) perGame[game].push({ id, name, points: row.points, at: row.at });
+      }
+      // Chuỗi còn giữ: đủ đề hôm nay hoặc hôm qua.
+      if (complete.has(day) || complete.has(days[1])) streaks.push({ id, name, days: boardStreak(id, day), points, at: last });
+    }
+    const at = now();
+    return {
+      day,
+      players: todayRows.length,
+      lists: {
+        today: indexed(todayRows.sort(byPoints)),
+        week: indexed(week.sort(byPoints)),
+        streak: indexed(streaks.sort((a, b) => b.days - a.days || byPoints(a, b))),
+        iq: indexed(query.iqBoard.all(at - IQ_BOARD_DAYS * DAY_MS).map((row) => ({ id: row.account_id, name: row.name, index: row.best }))),
+        quiz: indexed(query.quizBoard.all(at - QUIZ_BOARD_DAYS * DAY_MS).map((row) => ({ id: row.account_id, name: row.name, wins: row.wins, plays: row.plays }))),
+        duel: indexed(query.duelBoard.all(at - DUEL_BOARD_DAYS * DAY_MS).map((row) => ({ id: row.account_id, name: row.name, wins: row.wins, plays: row.plays }))),
+      },
+      games: Object.fromEntries(games.map((game) => [game, indexed(perGame[game].sort(byPoints))])),
+    };
+  }
+
+  function boards() {
+    const day = today();
+    const age = Date.now() - (boardCache?.builtAt ?? 0);
+    const wait = boardCost > 5 ? Math.min(5_000, boardCost * 20) : 0;
+    if (boardCache?.day !== day || age > BOARD_CACHE_MS || (boardDirty && age >= wait)) {
+      const started = Date.now();
+      boardDirty = false;
+      boardCache = { ...buildBoards(day), builtAt: started };
+      boardCost = Date.now() - started;
+    }
+    return boardCache;
+  }
+
+  // Dòng gửi ra trang: bỏ mã tài khoản, mốc giờ.
+  const BOARD_ROW = {
+    today: (row) => ({ name: row.name, points: row.points, games: row.games }),
+    week: (row) => ({ name: row.name, points: row.points, days: row.days }),
+    streak: (row) => ({ name: row.name, days: row.days }),
+    iq: (row) => ({ name: row.name, index: row.index }),
+    quiz: (row) => ({ name: row.name, wins: row.wins, plays: row.plays }),
+    duel: (row) => ({ name: row.name, wins: row.wins, plays: row.plays }),
+    game: (row) => ({ name: row.name, points: row.points }),
+  };
+  function boardView(accountId) {
+    const data = boards();
+    const top = ({ rows }, shape, limit) => rows.slice(0, limit)
+      .map((row) => (accountId && row.id === accountId ? { ...shape(row), you: true } : shape(row)));
+    const rankOf = ({ rows, index }, shape) => {
+      const rank = accountId ? index.get(accountId) : undefined;
+      return rank === undefined ? null : { rank: rank + 1, ...shape(rows[rank]) };
+    };
+    const board = { games: {} };
+    const ranks = { games: {} };
+    for (const [name, list] of Object.entries(data.lists)) {
+      board[name] = top(list, BOARD_ROW[name], BOARD_LIMIT);
+      const rank = rankOf(list, BOARD_ROW[name]);
+      if (rank) ranks[name] = rank;
+    }
+    for (const [game, list] of Object.entries(data.games)) {
+      board.games[game] = top(list, BOARD_ROW.game, GAME_BOARD_LIMIT);
+      const rank = rankOf(list, BOARD_ROW.game);
+      if (rank) ranks.games[game] = rank;
+    }
+    return { board, ranks, players: data.players };
+  }
+
   // Mốc đổi ngày, tính một lần mỗi ngày.
   let nextAtCache = { day: null, at: 0 };
   const nextAt = (day) => {
@@ -235,12 +391,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     view(accountId) {
       const day = today();
       const games = gamesOf(day);
-      const board = {
-        today: query.boardToday.all(day, JSON.stringify(games), BOARD_LIMIT).map((row) => ({ name: row.name, points: row.total, games: row.games })),
-        iq: query.iqBoard.all(now() - IQ_BOARD_DAYS * DAY_MS, BOARD_LIMIT).map((row) => ({ name: row.name, index: row.best })),
-        quiz: query.quizBoard.all(now() - QUIZ_BOARD_DAYS * DAY_MS, BOARD_LIMIT).map((row) => ({ name: row.name, wins: row.wins, plays: row.plays })),
-      };
-      const players = query.playersToday.get(day, JSON.stringify(games)).count;
+      const { board, ranks, players } = boardView(accountId || null);
       if (!accountId) return { day, nextAt: nextAt(day), games, me: null, board, players };
       const yesterday = Object.values(todayOf(accountId, previousDay(day)));
       return {
@@ -254,6 +405,8 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
           bestIq: query.iqBest.get(accountId).best ?? null,
           iq: query.iqHistory.all(accountId, HISTORY_LIMIT).map((row) => ({ index: row.iq, correct: row.correct, total: row.total, ms: row.ms, at: row.at })),
           quiz: { ...query.quizMine.get(accountId, now() - QUIZ_BOARD_DAYS * DAY_MS) },
+          duel: { ...query.duelMine.get(accountId, now() - DUEL_BOARD_DAYS * DAY_MS) },
+          ranks,
         },
         board,
         players,
@@ -292,6 +445,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       for (const player of players) {
         saved += query.saveQuiz.run(key, player.accountId, String(player.displayName || '?').slice(0, 40), player.won ? 1 : 0, at).changes;
       }
+      if (saved) markBoard();
       return { ok: true, saved };
     },
 
@@ -334,6 +488,29 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       return { ok: true, from: side(duel.from_round), to: side(duel.to_round) };
     },
 
+    // Kết quả trận cho Bảng vàng Đấu trí (máy realtime phân thắng thua; bên bot không ghi). Chỉ nhận người có đề trong
+    // trận đó; gửi lại cùng trận không tính hai lần. outcome: 1 thắng, 0 hòa, -1 thua.
+    duelOutcome({ challengeId, players }) {
+      if (typeof challengeId !== 'string' || !CHALLENGE_ID.test(challengeId) || !Array.isArray(players) || players.length > 2) {
+        return { ok: false, code: 'INVALID' };
+      }
+      const valid = players.every((player) => player && typeof player === 'object' && typeof player.accountId === 'string'
+        && ACCOUNT_ID.test(player.accountId) && [1, 0, -1].includes(player.outcome));
+      if (!valid) return { ok: false, code: 'INVALID' };
+      const duel = query.duel.get(challengeId);
+      if (!duel) return { ok: false, code: 'ROUND_NOT_FOUND' };
+      const owners = new Set([duel.from_round, duel.to_round].filter(Boolean)
+        .map((roundId) => query.roundOwner.get(roundId)?.account_id).filter(Boolean));
+      const at = now();
+      let saved = 0;
+      for (const player of players) {
+        if (!owners.has(player.accountId)) continue;
+        saved += query.saveDuelOutcome.run(challengeId, player.accountId, String(player.displayName || '?').slice(0, 40), player.outcome, at).changes;
+      }
+      if (saved) markBoard();
+      return { ok: true, saved };
+    },
+
     // Trang lấy đề của mình bằng mã đề máy realtime gửi riêng. elapsed: thời gian đã trôi từ lúc tạo trận.
     duelProblem({ accountId, roundId }) {
       const round = owned(roundId, accountId);
@@ -369,6 +546,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
           .map((row) => (row.correct * IQ_ITEMS) / Math.max(1, row.total || 20));
         const result = iqIndex(graded.correct, sample);
         query.saveIq.run(accountId || null, name || '?', graded.correct, IQ_ITEMS, result.index, Math.round(elapsed), at);
+        if (accountId) markBoard();
         return {
           ok: true, game: 'iq', correct: graded.correct, total: IQ_ITEMS, index: result.index, percent: result.percent, calibrated: result.calibrated,
           // Số câu đúng theo 6 loại (mỗi loại 5 câu) và thời gian làm bài.
@@ -383,6 +561,10 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       const previous = member ? query.daily.get(accountId, round.day, round.game)?.points ?? null : null;
       // saved: lần đầu, hoặc cao hơn điểm cao nhất trước đó.
       const saved = member && query.saveDaily.run(accountId, round.day, round.game, graded.points, name || '?', at).changes > 0;
+      if (saved) {
+        streakCache.delete(accountId);
+        markBoard();
+      }
       const best = member ? query.daily.get(accountId, round.day, round.game).points : null;
       const day = today();
       const others = extra ? [] : query.dayScores.all(round.day, round.game, accountId || '').map((row) => row.points);
@@ -417,6 +599,15 @@ export async function handleBrainRequest(req, res, pathname, options) {
     const input = await body(req, res);
     if (!input) return true;
     const result = options.brain.quizResult({ key: input.key, players: input.players });
+    return json(req, res, result.ok ? 200 : STATUS[result.code] || 400, result), true;
+  }
+  if (pathname === '/internal/brain/duel/result') {
+    if (!options.brain) return json(req, res, 503, { error: 'brain_disabled' }), true;
+    if (!internalAllowed(req, options)) return json(req, res, 403, { error: 'forbidden' }), true;
+    if (req.method !== 'POST') return json(req, res, 405, { error: 'method_not_allowed' }), true;
+    const input = await body(req, res);
+    if (!input) return true;
+    const result = options.brain.duelOutcome({ challengeId: input.challengeId, players: input.players });
     return json(req, res, result.ok ? 200 : STATUS[result.code] || 400, result), true;
   }
   if (pathname === '/internal/brain/duel') {

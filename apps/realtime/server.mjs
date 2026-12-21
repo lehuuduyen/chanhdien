@@ -352,6 +352,15 @@ export class Room {
     const range = this.rules.bots?.range;
     const defaultBots = range ? range[0] + Math.floor(Math.random() * (range[1] - range[0] + 1)) : this.rules.bots?.count ?? 0;
     this.botCount = Math.max(0, Math.min(options.botCount ?? defaultBots, this.botLimit));
+    // Chánh điện mở qua RoomRegistry (botBand) với số bot đặt 1 … bots.online[1]: tổng số người hiện trong phòng (người
+    // thật đang kết nối + bot) dao động trong bots.online; số đặt lớn hơn (quay video, sự kiện) giữ cách cũ.
+    this.botBand = Boolean(options.botBand);
+    this.botDrift = null;
+    if (this.onlineBandFor(this.botCount)) {
+      const { low, high } = this.onlineBotBand(0);
+      this.botCount = low + Math.floor(Math.random() * (high - low + 1));
+      this.botDrift = { base: this.botCount, target: this.botCount, range: null, crowd: null, online: true, nextStepAt: 0, nextTargetAt: 0 };
+    }
     // Bot do `addbot N` quản lý vẫn giữ phòng và bàn game chạy khi chưa có người thật.
     this.keepBotsAlive = false;
     this.botTimer = null;
@@ -371,7 +380,8 @@ export class Room {
     this.onChoreReward = options.onChoreReward || null;
     // Trả xu thưởng trốn tìm qua API ({ accountId, key } → { ok, reward, coins, count, limit }).
     this.onHideSeekReward = options.onHideSeekReward || null;
-    // Đấu trí: tạo trận / hỏi kết quả qua API ({ start(body), status(challengeId) }); không có thì không chơi được.
+    // Đấu trí: tạo trận / hỏi kết quả / báo kết quả cho Bảng vàng qua API ({ start(body), status(challengeId), result(body)? });
+    // không có thì không chơi được.
     this.brainDuel = options.brainDuel || null;
     // Hỏi / ghi bạn bè giữa hai thành viên (API); không có thì kết bạn chỉ trong phiên.
     this.onFriend = options.onFriend || null;
@@ -1311,6 +1321,11 @@ export class Room {
       const participant = this.participants.get(id);
       return participant?.bot ? { bot: true } : { accountId: participant?.accountId || null };
     };
+    // Thành viên của trận (cho Bảng vàng Đấu trí lúc chốt, kể cả khi họ đã rời phòng).
+    challenge.members = Object.fromEntries(['from', 'to'].map((side) => {
+      const participant = this.participants.get(side === 'from' ? challenge.fromId : challenge.toId);
+      return [side, !participant?.bot && participant?.accountId ? { accountId: participant.accountId, displayName: participant.displayName } : null];
+    }));
     Promise.resolve(this.brainDuel.start({ challengeId: challenge.id, from: sideOf(challenge.fromId), to: sideOf(challenge.toId) }))
       .catch(() => null)
       .then((created) => {
@@ -1402,9 +1417,22 @@ export class Room {
       challenge.winner = from.correct !== to.correct ? (from.correct > to.correct ? 'from' : 'to')
         : from.ms !== to.ms ? (from.ms < to.ms ? 'from' : 'to') : 'draw';
       this.endChallenge(challenge, 'finished');
+      this.reportBrainDuel(challenge);
     };
     if (timedOut) this.refreshBrainDuel(challenge).then(settle, settle);
     else settle();
+  }
+
+  // Bảng vàng Đấu trí: báo API kết quả của bên thành viên (bot và khách không ghi).
+  reportBrainDuel(challenge) {
+    if (!this.brainDuel?.result) return;
+    const players = ['from', 'to'].flatMap((side) => {
+      const member = challenge.members?.[side];
+      if (!member) return [];
+      const outcome = challenge.winner === 'draw' ? 0 : challenge.winner === side ? 1 : -1;
+      return [{ ...member, outcome }];
+    });
+    if (players.length) Promise.resolve(this.brainDuel.result({ challengeId: challenge.id, players })).catch(() => {});
   }
 
   questionBankSize(challenge) {
@@ -2123,6 +2151,12 @@ export class Room {
     if (!this.botState) {
       this.botState = { serial: 0, nextArrivalAt: 0, nextChurnAt: Date.now() + randomBetween(config.churnMs) };
       for (let index = 0; index < Math.min(config.initial, this.botTargetCount); index += 1) this.addBot(true);
+      // Chánh điện (bots.online): vào phòng là thấy ngay mức thấp của khoảng số người, phần còn lại vào dần.
+      if (this.botDrift?.online) {
+        const want = Math.min(this.onlineBotBand().low, this.botTargetCount);
+        let current = [...this.participants.values()].filter((participant) => participant.bot).length;
+        while (current < want && this.addBot(true)) current += 1;
+      }
       this.botState.nextArrivalAt = Date.now() + randomBetween(config.arrivalMs);
     }
     if (!this.botTimer) {
@@ -2713,10 +2747,23 @@ export class Room {
     return { low, high };
   }
 
+  // Chánh điện (bots.online [thấp, cao]): dùng khi phòng mở qua RoomRegistry và số bot đặt là 1 … cao.
+  onlineBandFor(count) {
+    const online = this.rules.bots?.online;
+    return Boolean(this.botBand && online && count > 0 && count <= online[1]);
+  }
+
+  // Khoảng số bot để tổng số người (người thật đang kết nối + bot) nằm trong bots.online: người thật vào thì bot rời
+  // bớt, người thật đông quá khoảng thì không còn bot.
+  onlineBotBand(humans = this.connectedCount) {
+    const [low, high] = this.rules.bots.online;
+    return { low: Math.min(this.botLimit, Math.max(0, low - humans)), high: Math.min(this.botLimit, Math.max(0, high - humans)) };
+  }
+
   driftBotCount(now = Date.now(), random = Math.random) {
     const drift = this.botDrift;
     if (!drift) return;
-    const { low, high } = this.driftBand(drift.base, drift.range, drift.crowd);
+    const { low, high } = drift.online ? this.onlineBotBand() : this.driftBand(drift.base, drift.range, drift.crowd);
     if (drift.crowd) {
       this.driftCrowd(now, random, low, high);
       return;
@@ -2726,14 +2773,17 @@ export class Room {
       drift.nextStepAt = now + randomBetween(BOT_DRIFT_STEP_MS);
       return;
     }
-    if (now >= drift.nextTargetAt) {
+    // Chánh điện: người thật vào / ra làm khoảng dời đi thì chọn đích mới ngay.
+    if (now >= drift.nextTargetAt || (drift.online && (drift.target < low || drift.target > high))) {
       drift.target = low + Math.floor(random() * (high - low + 1));
       drift.nextTargetAt = now + randomBetween(BOT_DRIFT_TARGET_MS);
     }
     if (now < drift.nextStepAt) return;
     drift.nextStepAt = now + randomBetween(BOT_DRIFT_STEP_MS);
     if (this.botCount === drift.target) return;
-    this.botCount = Math.max(low, Math.min(high, this.botCount + Math.sign(drift.target - this.botCount)));
+    const next = this.botCount + Math.sign(drift.target - this.botCount);
+    // Chánh điện đi từng bot một về đích (khoảng vừa dời vì người thật vào thì bot rời dần, không rời cả loạt).
+    this.botCount = drift.online ? next : Math.max(low, Math.min(high, next));
   }
 
   driftCrowd(now, random, low, high) {
@@ -2753,7 +2803,13 @@ export class Room {
   }
 
   setBotCount(count, options = {}) {
-    const next = Math.max(0, Math.min(Number.isSafeInteger(count) ? count : 0, this.botLimit));
+    let next = Math.max(0, Math.min(Number.isSafeInteger(count) ? count : 0, this.botLimit));
+    // Chánh điện (bots.online): số đặt 1 … cao chỉ bật bot; số bot chọn ngẫu nhiên để tổng số người nằm trong khoảng.
+    const online = Boolean(options.drift) && this.onlineBandFor(next);
+    if (online) {
+      const { low, high } = this.onlineBotBand();
+      next = low + Math.floor(Math.random() * (high - low + 1));
+    }
     this.botCount = next;
     // addbot: nhớ con số gốc để dao động quanh nó (0 thì tắt hẳn, không dao động).
     // Phòng có bots.range (rạp) dao động trong khoảng đó khi chạy số mặc định; số đặt riêng (test) thì dao động quanh số đặt.
@@ -2761,9 +2817,9 @@ export class Room {
     // rules bots.drift là object (Lô Tô): dao động kiểu đám đông (crowd), áp dụng cả khi addbot đặt con số gốc.
     const style = typeof this.rules.bots?.drift === 'object' ? this.rules.bots.drift : null;
     const base = Number.isSafeInteger(options.base) && options.base > 0 ? options.base : next;
-    this.botDrift = options.drift && next > 0 ? { base, target: next, range, crowd: style, nextStepAt: 0, nextTargetAt: 0 } : null;
+    this.botDrift = options.drift && (next > 0 || online) ? { base, target: next, range, crowd: style, online, nextStepAt: 0, nextTargetAt: 0 } : null;
     this.keepBotsAlive = options.managed !== false && next > 0;
-    if (!next) {
+    if (!next && !online) {
       this.removeBots();
       if (!this.realCount) this.table?.stop();
     } else {
@@ -3719,6 +3775,8 @@ export class RoomRegistry {
     const managedBotCount = this.managedBotCount(roomId);
     const room = new Room(roomId, {
       botCount: managedBotCount ?? this.botCounts[roomTypeOf(roomId)],
+      // Chánh điện: số người hiện trong phòng dao động trong bots.online (xem Room).
+      botBand: true,
       botSkins,
       epoch: lease.epoch,
       resumeTtlMs: this.resumeTtlMs,
@@ -4792,8 +4850,8 @@ export function quizResultRecorder(apiInternalUrl, secret) {
   });
 }
 
-// Đấu trí: tạo trận (mỗi bên người một đề) và hỏi kết quả hai bên ở API. Lỗi mạng trả null (trận bị hủy / chốt theo
-// những gì đã biết).
+// Đấu trí: tạo trận (mỗi bên người một đề), hỏi kết quả hai bên và báo kết quả trận (Bảng vàng) ở API. Lỗi mạng trả
+// null (trận bị hủy / chốt theo những gì đã biết).
 export function brainDuelClient(apiInternalUrl, secret) {
   const key = internalKey(secret);
   const url = new URL('/internal/brain/duel', apiInternalUrl);
@@ -4807,6 +4865,7 @@ export function brainDuelClient(apiInternalUrl, secret) {
   });
   return {
     start: (body) => call(url, { method: 'POST', body: JSON.stringify(body) }),
+    result: (body) => call(new URL('/internal/brain/duel/result', apiInternalUrl), { method: 'POST', body: JSON.stringify(body) }),
     status: (challengeId) => {
       const target = new URL(url);
       target.searchParams.set('challengeId', challengeId);

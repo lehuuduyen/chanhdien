@@ -633,7 +633,7 @@ test('trí tuệ: chơi lần lượt cả 5 trò, xen chơi lại cao / thấp,
   }
   assert.deepEqual(Object.keys(expected).sort(), [...games].sort());
   const total = Object.values(expected).reduce((sum, value) => sum + value, 0);
-  assert.deepEqual((await view()).board.today.find((row) => row.name === 'An'), { name: 'An', points: total, games: 5 });
+  assert.deepEqual((await view()).board.today.find((row) => row.name === 'An'), { name: 'An', points: total, games: 5, you: true });
 });
 
 test('trí tuệ: qua 0h — đề bắt đầu trước 0h vẫn tính cho ngày đó, ngày mới bắt đầu lại, điểm hôm qua còn nguyên', async () => {
@@ -846,9 +846,80 @@ test('trí tuệ: Bảng vàng Đố vui — máy realtime báo kết quả, g�
   await report('quiz-thien-1-1-2', [{ accountId: binhId, displayName: 'Bình', won: true }]);
   await report('quiz-thien-1-1-3', [{ accountId: binhId, displayName: 'Bình', won: true }, { accountId: anId, displayName: 'An', won: false }]);
   let seen = await view(an);
-  assert.deepEqual(seen.board.quiz, [{ name: 'Bình', wins: 2, plays: 3 }, { name: 'An', wins: 1, plays: 2 }]);
+  assert.deepEqual(seen.board.quiz, [{ name: 'Bình', wins: 2, plays: 3 }, { name: 'An', wins: 1, plays: 2, you: true }]);
+  assert.deepEqual(seen.me.ranks.quiz, { rank: 2, name: 'An', wins: 1, plays: 2 });
   assert.deepEqual(seen.me.quiz, { wins: 1, plays: 2 });
   clock.now += 8 * 24 * 3_600_000;
   seen = await view(an);
   assert.deepEqual([seen.board.quiz, seen.me.quiz], [[], { wins: 0, plays: 0 }], 'quá 7 ngày thì không tính');
+});
+
+test('trí tuệ: Bảng vàng nhiều tiêu chí — từng trò hôm nay, 7 ngày, chuỗi ngày, Đấu trí, hạng của mình ngoài top', async () => {
+  const { options, accounts, view, play, clock, an, binh } = setup();
+  const idOf = (username) => accounts.database.prepare('SELECT id FROM accounts WHERE username = ?').get(username).id;
+  const [anId, binhId] = [idOf('an.tritue'), idOf('binh.tritue')];
+  const { day, games } = await view();
+  const days = [day];
+  while (days.length < 8) days.push(previousDay(days.at(-1)));
+  const insert = accounts.database.prepare('INSERT INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, ?, ?, ?)');
+  // 25 người làm đủ đề hôm nay (X01 cao nhất), Tuần chỉ chơi 6 ngày trước (và 7 ngày trước — ngoài bảng tuần), Chuỗi đủ 5
+  // trò cũ 3 ngày liền tới hôm qua (ngày trước khi có kho trò).
+  for (let index = 1; index <= 25; index += 1) {
+    const name = `X${String(index).padStart(2, '0')}`;
+    for (const game of games) insert.run(`x-${index}`, day, game, 100 - index, name, clock.now - 60_000 + index);
+  }
+  for (const date of [days[6], days[7]]) for (const game of LEGACY_DAILY) insert.run('w-1', date, game, 100, 'Tuần', 0);
+  for (const date of days.slice(1, 4)) for (const game of LEGACY_DAILY) insert.run('s-1', date, game, 20, 'Chuỗi', 0);
+  // An làm trọn một trò Hình (điểm mới làm Bảng vàng tính lại).
+  const visual = games[1];
+  await play(visual, (solution) => solution);
+
+  let seen = await view();
+  const { board, me: { ranks } } = seen;
+  assert.equal(board.today.length, 20, 'top 20');
+  assert.deepEqual(board.today[0], { name: 'X01', points: 5 * 99, games: 5 });
+  assert.equal(board.today.some((row) => row.you), false);
+  assert.deepEqual(ranks.today, { rank: 26, name: 'An', points: 100, games: 1 }, 'ngoài top vẫn biết hạng');
+  assert.equal(seen.players, 26);
+  // Từng trò hôm nay: top 10, An làm trọn trò Hình nên đứng đầu trò đó.
+  assert.deepEqual(Object.keys(board.games), games);
+  assert.equal(board.games[games[0]].length, 10);
+  assert.deepEqual(board.games[visual][0], { name: 'An', points: 100, you: true });
+  assert.deepEqual(ranks.games, { [visual]: { rank: 1, name: 'An', points: 100 } });
+  // 7 ngày: Tuần 500 điểm (ngày thứ 8 không tính) đứng đầu, X01 495.
+  assert.deepEqual(board.week.slice(0, 2), [{ name: 'Tuần', points: 500, days: 1 }, { name: 'X01', points: 495, days: 1 }]);
+  assert.deepEqual(ranks.week, { rank: 28, name: 'An', points: 100, days: 1 }, 'sau Tuần, 25 người X, Chuỗi (300 điểm)');
+  // Chuỗi ngày: Chuỗi 3 ngày (5 trò cũ) trên những người mới đủ hôm nay; An chưa đủ ngày nào nên không có hạng.
+  assert.deepEqual(board.streak[0], { name: 'Chuỗi', days: 3 });
+  assert.deepEqual(board.streak[1], { name: 'X01', days: 1 });
+  assert.equal(ranks.streak, undefined);
+
+  // Đấu trí: máy realtime báo kết quả; chỉ nhận người có đề trong trận, gửi lại không tính hai lần.
+  const internal = (path, body) => request(options, 'POST', path, { body, headers: { 'x-internal-key': internalKey(SECRET) } });
+  const duelId = (index) => `g-${String(index).padStart(8, '0')}-0000-4000-8000-000000000000`;
+  assert.equal((await internal('/internal/brain/duel', { challengeId: duelId(1), from: { accountId: anId }, to: { accountId: binhId } })).status, 200);
+  assert.equal((await internal('/internal/brain/duel', { challengeId: duelId(2), from: { accountId: anId }, to: { bot: true } })).status, 200);
+  const result = (challengeId, players) => internal('/internal/brain/duel/result', { challengeId, players });
+  assert.equal((await request(options, 'POST', '/internal/brain/duel/result', { body: { challengeId: duelId(1), players: [] } })).status, 403);
+  assert.equal((await result(duelId(1), [{ accountId: anId, outcome: 2 }])).json.code, 'INVALID');
+  assert.equal((await result(duelId(9), [{ accountId: anId, outcome: 1 }])).json.code, 'ROUND_NOT_FOUND');
+  assert.equal((await result(duelId(1), [{ accountId: anId, displayName: 'An', outcome: 1 }, { accountId: binhId, displayName: 'Bình', outcome: -1 }])).json.saved, 2);
+  assert.equal((await result(duelId(1), [{ accountId: anId, displayName: 'An', outcome: 1 }])).json.saved, 0, 'gửi lại không tính');
+  assert.equal((await result(duelId(2), [{ accountId: binhId, displayName: 'Bình', outcome: 1 }])).json.saved, 0, 'không có đề trong trận');
+  assert.equal((await result(duelId(2), [{ accountId: anId, displayName: 'An', outcome: 1 }])).json.saved, 1);
+  seen = await view();
+  assert.deepEqual([seen.board.duel, seen.me.duel, seen.me.ranks.duel], [[{ name: 'An', wins: 2, plays: 2, you: true }], { wins: 2, plays: 2 }, { rank: 1, name: 'An', wins: 2, plays: 2 }]);
+  assert.deepEqual((await view(binh)).me.duel, { wins: 0, plays: 1 }, 'chưa thắng trận nào thì không lên bảng');
+
+  // Khách: thấy bảng, không có dòng "của bạn"; dữ liệu không lộ mã tài khoản.
+  const guest = await view(null);
+  assert.equal(guest.me, null);
+  const text = JSON.stringify(guest.board);
+  assert.equal(text.includes('"you"'), false);
+  for (const id of [anId, binhId, 'x-1', 's-1', 'w-1']) assert.equal(text.includes(`"${id}"`), false);
+  assert.equal(JSON.stringify(seen).includes(anId), false);
+  // Quá 7 ngày: Đấu trí và bảng tuần trống dần.
+  clock.now += 8 * 24 * 3_600_000;
+  seen = await view();
+  assert.deepEqual([seen.board.duel, seen.board.week, seen.board.today, seen.board.streak], [[], [], [], []]);
 });

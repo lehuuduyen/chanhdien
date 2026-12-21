@@ -274,6 +274,10 @@ export const THIEN_RULES = defineRoomRules({
   // bằng BOTS_THIEN.
   bots: {
     count: 16,
+    // Số người hiện trong mỗi chánh điện (người thật đang kết nối + bot) dao động trong khoảng này khi BOTS_THIEN /
+    // `addbot chanhdien N` đặt 1–20: số đó chỉ còn là công tắc bật bot; người thật vào thì bot rời dần. Đặt lớn hơn 20
+    // (quay video, sự kiện) thì dao động ±10 quanh con số đặt như các phòng khác; 0 là tắt.
+    online: [10, 20],
     initial: 8,
     arrivalMs: [3_000, 10_000],
     actionMs: [8_000, 30_000],

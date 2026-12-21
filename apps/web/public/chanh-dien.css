@@ -711,6 +711,16 @@ button.chip { cursor: pointer; }
 .brain-rank { width: 30px; text-align: center; }
 .brain-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brain-board b { color: #ffd877; font-variant-numeric: tabular-nums; }
+/* Bảng vàng nhiều bảng: hàng chip chọn bảng (chật thì xuống dòng, thấy đủ mọi bảng), hàng chip từng trò hôm nay; dòng
+   của mình tô sáng, dòng ⋯ trước hạng của mình khi ngoài top. */
+.brain-board-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.brain-board-tabs .chip { flex: none; min-height: 34px; padding: 0 12px; font-size: 13px; cursor: pointer; }
+.brain-board-tabs .chip[aria-selected="true"] { color: #241a08; background: var(--gold); border-color: var(--gold); font-weight: 600; }
+.brain-board-tabs.games .chip { min-width: 40px; padding: 0 8px; font-size: 18px; }
+.brain-board-tabs.games .chip:first-child { font-size: 13px; }
+.brain-board li.you { background: rgba(236, 188, 76, .16); box-shadow: inset 0 0 0 1px rgba(236, 188, 76, .55); }
+.brain-board li.gap { justify-content: center; padding: 0; color: #b8a98f; background: none; }
+.brain-board .brain-name small { color: #b8a98f; font-size: 12px; }
 .brain-play { flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .brain-play-top { display: flex; align-items: center; gap: 12px; }
 .brain-counter { min-width: 72px; color: #dccdb2; font-size: 14px; font-variant-numeric: tabular-nums; }
