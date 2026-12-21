@@ -923,3 +923,73 @@ test('trí tuệ: Bảng vàng nhiều tiêu chí — từng trò hôm nay, 7 ng
   seen = await view();
   assert.deepEqual([seen.board.duel, seen.board.week, seen.board.today, seen.board.streak], [[], [], [], []]);
 });
+
+test('trí tuệ: quản trị xem / đặt / xóa điểm qua Telegram (/diemtt), Bảng vàng và chuỗi ngày đổi theo ngay', async () => {
+  const { options, accounts, view, binh } = setup();
+  Object.assign(options, { telegramWebhookSecret: 'telegram-secret-123', telegramChatId: '-100123' });
+  let updateId = 7000;
+  const hook = async (text) => {
+    updateId += 1;
+    const message = { chat: { id: -100123 }, from: { username: 'quantri' }, text };
+    const reply = await request(options, 'POST', '/api/v1/telegram', { body: { update_id: updateId, message }, headers: { 'x-telegram-bot-api-secret-token': 'telegram-secret-123' } });
+    assert.equal(reply.status, 200);
+    return reply.json.text;
+  };
+  const anId = accounts.database.prepare('SELECT id FROM accounts WHERE username = ?').get('an.tritue').id;
+  const { day, games } = await view();
+  const yesterday = previousDay(day);
+
+  assert.match(await hook('/diemtt'), /Cú pháp/);
+  assert.match(await hook('xin chào'), /\/diemtt <tài_khoản>/, 'có trong danh sách cú pháp');
+  assert.match(await hook('/diemtt ai.do'), /Không tìm thấy tài khoản: ai\.do/);
+  let text = await hook('/diemtt an.tritue');
+  assert.match(text, new RegExp(`An \\(an\\.tritue\\) · đề ngày ${day}`));
+  for (const [index, game] of games.entries()) assert.match(text, new RegExp(`${index + 1}\\. .+\\(${game}\\): —`));
+  assert.match(text, /Tổng 0\/500 · 0\/5 trò · chuỗi 0 ngày/);
+
+  // Đặt theo mã trò và theo số thứ tự; đặt lại là ghi đè (kể cả thấp hơn), không giữ điểm cao nhất.
+  text = await hook(`/diemtt an.tritue ${games[2]} 90`);
+  assert.match(text, /Đã đặt điểm Trí tuệ:\n.+: — → 90/);
+  assert.match(text, /hạng hôm nay 1\/1/);
+  assert.match(await hook(`/diemtt an.tritue ${games[2]} 30`), /: 90 → 30/);
+  assert.match(await hook(`/diemtt ${anId} 1 75`), /: — → 75/, 'nhận cả mã tài khoản');
+  let seen = await view();
+  assert.deepEqual(seen.me.today, { [games[0]]: 75, [games[2]]: 30 });
+  assert.deepEqual((await view(binh)).board.today, [{ name: 'An', points: 105, games: 2 }], 'Bảng vàng tính lại ngay');
+
+  // Cả 5 trò hôm qua rồi hôm nay: chuỗi 1 → 2 ngày.
+  text = await hook('/diemtt an.tritue tatca 100 homqua');
+  assert.match(text, new RegExp(`đề ngày ${yesterday}`));
+  assert.match(text, /Tổng 500\/500 · 5\/5 trò · chuỗi 1 ngày/);
+  assert.equal(text.includes('hạng hôm nay'), false, 'ngày khác không có hạng hôm nay');
+  seen = await view();
+  assert.deepEqual([seen.me.streak, seen.me.yesterday], [1, { points: 500, games: 5 }]);
+  assert.match(await hook('/diemtt an.tritue tatca 100'), /Tổng 500\/500 · 5\/5 trò · chuỗi 2 ngày · hạng hôm nay 1\/1/);
+  assert.equal((await view()).me.streak, 2);
+  assert.deepEqual((await view(binh)).board.streak, [{ name: 'An', days: 2 }]);
+  // Xóa một trò: hôm nay chưa đủ, chuỗi còn 1 (tới hôm qua).
+  assert.match(await hook('/diemtt an.tritue 2 xoa'), /Đã xóa điểm Trí tuệ:\n.+: 100 → đã xóa[\s\S]+Tổng 400\/500 · 4\/5 trò · chuỗi 1 ngày/);
+  seen = await view();
+  assert.equal(seen.me.today[games[1]], undefined);
+  assert.equal(seen.me.streak, 1);
+  // Xem ngày khác.
+  assert.match(await hook(`/diemtt an.tritue ${yesterday}`), /Tổng 500\/500/);
+
+  // Trò cũ (trước khi có kho trò) đặt được để sửa chuỗi ngày, nhưng chưa đủ 5 trò cũ thì ngày đó không tính trò đó.
+  const old = previousDay(previousDay(yesterday));
+  const legacy = LEGACY_DAILY.find((game) => !(options.brain.gamesOf(old)).includes(game));
+  if (legacy) assert.match(await hook(`/diemtt an.tritue ${legacy} 50 ${old}`), new RegExp(`\\(${legacy}\\): 50 · không tính`));
+
+  // Lỗi: điểm ngoài 0–100, trò không có trong đề, ngày sau hôm nay / quá 30 ngày / không có thật, thiếu đối số.
+  assert.match(await hook('/diemtt an.tritue 1 101'), /Điểm phải là số nguyên từ 0 đến 100/);
+  assert.match(await hook('/diemtt an.tritue 1 abc'), /Điểm phải/);
+  const missing = BRAIN_GAMES.find((game) => !games.includes(game) && !LEGACY_DAILY.includes(game));
+  assert.match(await hook(`/diemtt an.tritue ${missing} 50`), new RegExp(`Trò không có trong đề ngày ${day}. Đề ngày đó: 1\\. ${games[0]}`));
+  assert.match(await hook('/diemtt an.tritue 6 50'), /Trò không có trong đề/);
+  const tomorrow = new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 3_600_000).toISOString().slice(0, 10);
+  let far = day;
+  for (let step = 0; step < 31; step += 1) far = previousDay(far);
+  for (const date of [tomorrow, far, '2026-02-30']) assert.match(await hook(`/diemtt an.tritue 1 50 ${date}`), /Ngày phải dạng YYYY-MM-DD/, date);
+  assert.match(await hook('/diemtt an.tritue 1'), /Cú pháp/);
+  assert.equal((await view()).me.today[games[0]], 100, 'lệnh lỗi không đổi gì');
+});
