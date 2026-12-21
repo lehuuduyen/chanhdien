@@ -65,6 +65,13 @@ const DAILY_PERCENT_MIN = 5;
 const STATUS = { INVALID: 400, ROUND_NOT_FOUND: 404, ROUND_EXPIRED: 409, TOO_FAST: 409 };
 const CHALLENGE_ID = /^g-[0-9a-f-]{36}$/;
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+// Quản trị đặt điểm qua Telegram (/diemtt): điểm mỗi trò 0–100 như lúc chấm, sửa được ngày trong ngần ấy ngày gần nhất.
+const DAILY_MAX = 100;
+const ADMIN_DAYS = 30;
+const GAME_NAMES = {
+  bells: '🔔 Nhớ tiếng chuông', grid: '💡 Nhớ ô sáng', matrix: '🪷 Đố hình', space: '🧊 Không gian', series: '🔢 Đố số',
+  sudoku: '✏️ Sudoku', math: '🧮 Tính nhẩm', compare: '⚖️ So nhanh', stroop: '🎨 Màu mực', search: '👀 Tìm hình lạ',
+};
 
 const previousDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
 
@@ -164,6 +171,10 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     saveDaily: db.prepare(`INSERT INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (account_id, day, game) DO UPDATE SET points = excluded.points, display_name = excluded.display_name, at = excluded.at
       WHERE excluded.points > brain_daily.points`),
+    // Quản trị: ghi đè điểm (không giữ điểm cao nhất), giữ tên và mốc giờ của lần làm bài để thứ tự bằng điểm không đổi.
+    setDaily: db.prepare(`INSERT INTO brain_daily (account_id, day, game, points, display_name, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (account_id, day, game) DO UPDATE SET points = excluded.points`),
+    deleteDaily: db.prepare('DELETE FROM brain_daily WHERE account_id = ? AND day = ? AND game = ?'),
     dayScores: db.prepare('SELECT points FROM brain_daily WHERE day = ? AND game = ? AND account_id != ?'),
     playedDays: db.prepare('SELECT day, game FROM brain_daily WHERE account_id = ? ORDER BY day DESC LIMIT 4000'),
     // Bảng vàng: điểm Đề hôm nay của mọi người trong 7 ngày (từ ngày đầu tới hôm nay).
@@ -380,6 +391,58 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     return { board, ranks, players: data.players };
   }
 
+  // ---- Quản trị qua Telegram (/diemtt) ----
+  // Ngày sửa được: YYYY-MM-DD có thật, từ ADMIN_DAYS ngày trước tới hôm nay (không đặt trước cho ngày mai).
+  function adminDayValid(day) {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const time = Date.parse(`${day}T00:00:00Z`);
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== day) return false;
+    let earliest = today();
+    for (let step = 0; step < ADMIN_DAYS; step += 1) earliest = previousDay(earliest);
+    return day >= earliest && day <= today();
+  }
+  // Điểm của một người trong một ngày: các trò của đề ngày đó (rồi trò khác đã có điểm hôm ấy, vd. 5 trò cũ), trò nào
+  // được tính, tổng, chuỗi ngày và hạng ở bảng Hôm nay (chỉ khi xem hôm nay).
+  function adminDay(accountId, day) {
+    const rows = new Map(query.dailyAll.all(accountId, day).map((row) => [row.game, row.points]));
+    const counted = countedGames(day, new Set(rows.keys()));
+    const games = [...new Set([...gamesOf(day), ...rows.keys()])]
+      .map((game) => ({ game, points: rows.get(game) ?? null, counted: counted.includes(game) }));
+    const scored = games.filter((item) => item.counted && item.points !== null);
+    let rank = null;
+    if (day === today()) {
+      const { rows: list, index } = boards().lists.today;
+      rank = index.has(accountId) ? { rank: index.get(accountId) + 1, of: list.length } : null;
+    }
+    return {
+      day, games, total: scored.reduce((sum, item) => sum + item.points, 0), played: scored.length, count: counted.length,
+      streak: streak(accountId), rank,
+    };
+  }
+  // Đặt điểm một trò (hoặc cả 5 trò của đề ngày đó: game 'all'), points null là xóa. Ghi đè chứ không giữ điểm cao
+  // nhất; nhận trò của đề ngày đó và 5 trò cũ (sửa chuỗi ngày trước khi có kho trò). Bảng vàng tính lại ngay.
+  function adminSetDaily({ accountId, displayName, day = today(), game, points }) {
+    if (typeof accountId !== 'string' || !ACCOUNT_ID.test(accountId)) return { ok: false, code: 'INVALID' };
+    if (!adminDayValid(day)) return { ok: false, code: 'BAD_DAY', days: ADMIN_DAYS };
+    const allowed = new Set([...gamesOf(day), ...LEGACY_DAILY]);
+    const targets = game === 'all' ? gamesOf(day) : [game];
+    if (!targets.every((name) => allowed.has(name))) return { ok: false, code: 'BAD_GAME', games: gamesOf(day) };
+    if (points !== null && !(Number.isInteger(points) && points >= 0 && points <= DAILY_MAX)) return { ok: false, code: 'BAD_POINTS', max: DAILY_MAX };
+    const name = String(displayName || '?').slice(0, 40);
+    const at = now();
+    const changes = targets.map((target) => {
+      const before = query.daily.get(accountId, day, target)?.points ?? null;
+      if (points === null) query.deleteDaily.run(accountId, day, target);
+      else query.setDaily.run(accountId, day, target, points, name, at);
+      return { game: target, before, after: points };
+    });
+    streakCache.delete(accountId);
+    markBoard();
+    // Tính lại Bảng vàng ở lần đọc kế tiếp, không chờ giãn lần tính (lệnh quản trị hiếm).
+    boardCache = null;
+    return { ok: true, changes, ...adminDay(accountId, day) };
+  }
+
   // Mốc đổi ngày, tính một lần mỗi ngày.
   let nextAtCache = { day: null, at: 0 };
   const nextAt = (day) => {
@@ -388,6 +451,15 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
   };
 
   return {
+    adminDay(accountId, day = today()) {
+      if (typeof accountId !== 'string' || !ACCOUNT_ID.test(accountId)) return { ok: false, code: 'INVALID' };
+      if (!adminDayValid(day)) return { ok: false, code: 'BAD_DAY', days: ADMIN_DAYS };
+      return { ok: true, ...adminDay(accountId, day) };
+    },
+    adminSetDaily,
+    today,
+    gamesOf,
+
     view(accountId) {
       const day = today();
       const games = gamesOf(day);
@@ -577,6 +649,71 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       };
     },
   };
+}
+
+// Lệnh Telegram của quản trị (webhook đã kiểm tra secret + chat ID): xem / đặt điểm Đề hôm nay của một thành viên.
+//   /diemtt <tài_khoản> [ngày]                                  xem điểm 5 trò, tổng, chuỗi ngày, hạng hôm nay
+//   /diemtt <tài_khoản> <trò | 1–5 | tatca> <0–100 | xoa> [ngày] đặt (ghi đè) hoặc xóa điểm
+// <tài_khoản>: tên đăng nhập hoặc mã a-…; <trò>: mã trò (bells, grid, matrix, space, series, sudoku, math, compare,
+// stroop, search) hoặc số thứ tự trong đề ngày đó; [ngày]: YYYY-MM-DD hoặc homqua (mặc định hôm nay theo
+// GARDEN_TIMEZONE). Đặt lại cùng điểm cho kết quả như cũ nên Telegram gửi lại tin cũng không sao. Trả câu trả lời hoặc
+// null nếu không phải lệnh này.
+const BRAIN_COMMAND = /^\/?(?:diemtt|diemtritue)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+export function brainTelegramCommand(text, options) {
+  const match = typeof text === 'string' && BRAIN_COMMAND.exec(text.trim());
+  if (!match) return null;
+  const usage = 'Cú pháp:\n/diemtt <tài_khoản> — xem điểm Trí tuệ hôm nay\n/diemtt <tài_khoản> <trò | 1–5 | tatca> <0–100 | xoa> [YYYY-MM-DD | homqua] — đặt / xóa điểm';
+  const store = options.brain;
+  if (!store) return 'Khu Trí tuệ đang tắt trên máy chủ.';
+  const tokens = (match[1] || '').trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return usage;
+  const target = tokens.shift();
+  const account = /^[A-Za-z0-9_.-]{1,80}$/.test(target) ? options.accounts?.findByUsername(target) || options.accounts?.get(target) : null;
+  if (!account) return `Không tìm thấy tài khoản: ${target.slice(0, 80)}.`;
+  // Ngày (nếu có) nằm cuối lệnh.
+  let day = store.today();
+  if (tokens.length && /^(\d{4}-\d{2}-\d{2}|homqua|homnay)$/i.test(tokens.at(-1))) {
+    const value = tokens.pop().toLowerCase();
+    day = value === 'homqua' ? previousDay(day) : value === 'homnay' ? day : value;
+  }
+  const who = `${account.displayName || '?'} (${account.username || account.id})`;
+  const handle = account.username || account.id;
+  const describe = (info) => {
+    const games = store.gamesOf(info.day);
+    const lines = [`🧠 ${who} · đề ngày ${info.day}`];
+    for (const item of info.games) {
+      const order = games.indexOf(item.game);
+      const label = `${order >= 0 ? `${order + 1}.` : '·'} ${GAME_NAMES[item.game] || item.game} (${item.game})`;
+      lines.push(`${label}: ${item.points ?? '—'}${item.counted ? '' : ' · không tính'}`);
+    }
+    const rank = info.rank ? ` · hạng hôm nay ${info.rank.rank}/${info.rank.of}` : '';
+    lines.push(`Tổng ${info.total}/${info.count * DAILY_MAX} · ${info.played}/${info.count} trò · chuỗi ${info.streak} ngày${rank}`);
+    lines.push(`Đặt điểm: /diemtt ${handle} <trò | 1–5 | tatca> <0–${DAILY_MAX} | xoa>${info.day === store.today() ? '' : ` ${info.day}`}`);
+    return lines.join('\n');
+  };
+  const failure = (result) => {
+    if (result.code === 'BAD_DAY') return `Ngày phải dạng YYYY-MM-DD (hoặc homqua), trong ${result.days} ngày gần nhất, không sau hôm nay.`;
+    if (result.code === 'BAD_POINTS') return `Điểm phải là số nguyên từ 0 đến ${result.max} (hoặc xoa để xóa).`;
+    if (result.code === 'BAD_GAME') {
+      return `Trò không có trong đề ngày ${day}. Đề ngày đó: ${result.games.map((game, index) => `${index + 1}. ${game}`).join(' · ')} (hoặc tatca).`;
+    }
+    return 'Không đọc được tài khoản này.';
+  };
+  if (!tokens.length) {
+    const info = store.adminDay(account.id, day);
+    return info.ok ? describe(info) : failure(info);
+  }
+  if (tokens.length !== 2) return usage;
+  const [rawGame, rawPoints] = tokens.map((token) => token.toLowerCase());
+  const games = store.gamesOf(day);
+  const game = ['tatca', 'all'].includes(rawGame) ? 'all'
+    : /^[1-9]$/.test(rawGame) ? games[Number(rawGame) - 1] ?? rawGame
+      : rawGame;
+  const points = ['xoa', 'xóa', 'del'].includes(rawPoints) ? null : /^\d{1,4}$/.test(rawPoints) ? Number(rawPoints) : NaN;
+  const result = store.adminSetDaily({ accountId: account.id, displayName: account.displayName, day, game, points });
+  if (!result.ok) return failure(result);
+  const changes = result.changes.map((change) => `${GAME_NAMES[change.game] || change.game}: ${change.before ?? '—'} → ${change.after ?? 'đã xóa'}`);
+  return `✅ Đã ${points === null ? 'xóa' : 'đặt'} điểm Trí tuệ:\n${changes.join('\n')}\n\n${describe(result)}`;
 }
 
 function internalAllowed(req, options) {
