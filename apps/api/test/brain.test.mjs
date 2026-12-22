@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createAccountStore } from '@chanh-dien/accounts';
+import { THIEN_RULES } from '@chanh-dien/room-rules';
 import { createSessionToken, internalKey } from '@chanh-dien/session-token';
 import { createBrainStore } from '../brain.mjs';
 import {
@@ -992,4 +993,59 @@ test('trí tuệ: quản trị xem / đặt / xóa điểm qua Telegram (/diemtt
   for (const date of [tomorrow, far, '2026-02-30']) assert.match(await hook(`/diemtt an.tritue 1 50 ${date}`), /Ngày phải dạng YYYY-MM-DD/, date);
   assert.match(await hook('/diemtt an.tritue 1'), /Cú pháp/);
   assert.equal((await view()).me.today[games[0]], 100, 'lệnh lỗi không đổi gì');
+});
+
+test('trí tuệ: bot chánh điện làm Đề hôm nay — lên Bảng vàng dần trong ngày, có chuỗi ngày, mọi máy API ra như nhau', () => {
+  const names = THIEN_RULES.bots.names;
+  // 2026-11-20 theo giờ Los Angeles (PST, UTC−8): 0h = 08:00 UTC.
+  const morning = Date.UTC(2026, 10, 20, 15);
+  const night = Date.UTC(2026, 10, 21, 7, 59);
+  const storeAt = (time, options = {}) => {
+    const accounts = createAccountStore();
+    const brain = createBrainStore({ db: accounts.database, secret: SECRET, now: () => time, timeZone: 'America/Los_Angeles', bots: names, botsFrom: '2026-11-10', ...options });
+    return { accounts, brain };
+  };
+  const early = storeAt(morning).brain.view(null);
+  const late = storeAt(night).brain.view(null);
+  assert.equal(late.day, '2026-11-20');
+  assert.ok(late.board.today.length >= 6 && late.board.today.length <= 20, `cuối ngày ${late.board.today.length} bot`);
+  assert.ok(early.board.today.length < late.board.today.length, 'bảng hôm nay đông dần trong ngày');
+  assert.equal(late.players, late.board.today.length, 'không có người thật');
+  // Buổi sáng là phần đầu của buổi tối: bot đã có tên thì tối vẫn còn, làm thêm trò thì điểm chỉ tăng.
+  for (const row of early.board.today) {
+    const later = late.board.today.find((item) => item.name === row.name);
+    assert.ok(later && later.games >= row.games && later.points >= row.points, row.name);
+  }
+  for (const row of late.board.today) {
+    assert.ok(names.includes(row.name));
+    assert.ok(row.games >= 1 && row.games <= 5 && row.points >= 0 && row.points <= 500, JSON.stringify(row));
+  }
+  for (const rows of Object.values(late.board.games)) for (const row of rows) assert.ok(row.points >= 0 && row.points <= 100);
+  // Có bot làm đều: 7 ngày có người nhiều ngày, chuỗi ngày không dài hơn số ngày từ botsFrom (11 ngày).
+  assert.ok(late.board.week.some((row) => row.days >= 3));
+  assert.ok(late.board.streak.length > 0 && late.board.streak[0].days >= 2 && late.board.streak[0].days <= 11, JSON.stringify(late.board.streak[0]));
+  // Máy API khác cùng secret ra cùng bảng; secret khác thì bot khác.
+  assert.deepEqual(storeAt(night).brain.view(null).board, late.board);
+  const other = createBrainStore({ db: createAccountStore().database, secret: `${SECRET}-khac`, now: () => night, timeZone: 'America/Los_Angeles', bots: names, botsFrom: '2026-11-10' });
+  assert.notDeepEqual(other.view(null).board.today, late.board.today);
+  // Trước botsFrom, hoặc không có kho tên bot: không có bot.
+  assert.deepEqual(storeAt(night, { botsFrom: '2026-11-21' }).brain.view(null).board.today, []);
+  assert.deepEqual(storeAt(night, { bots: [] }).brain.view(null).board.week, []);
+
+  // Người thật xếp chung với bot; dòng của mình có you, bot không lộ mã; % "cao hơn người chơi hôm nay" tính cả bot.
+  const { accounts, brain } = storeAt(night);
+  const me = accounts.register({ username: 'nguoi.that', password: 'matkhau123', displayName: 'Người Thật' }).account;
+  const game = late.games[0];
+  const round = brain.round({ accountId: me.id, game });
+  const solution = buildPuzzle(game, accounts.database.prepare('SELECT seed FROM brain_rounds WHERE id = ?').get(round.roundId).seed).answers;
+  const answer = brain.answer({ accountId: me.id, displayName: me.displayName, roundId: round.roundId, answers: answersFor(game, 999)(solution, round.problem) });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  const doneBots = late.board.games[game].length;
+  assert.ok(doneBots >= 5, `${doneBots} bot đã làm ${game}`);
+  assert.equal(typeof answer.percent, 'number');
+  const mine = brain.view(me.id);
+  assert.equal(mine.players, late.players + 1);
+  assert.equal(mine.board.today.filter((row) => row.you).length + (mine.me.ranks.today.rank > 20 ? 1 : 0), 1);
+  assert.equal(mine.me.ranks.today.name, 'Người Thật');
+  assert.equal(JSON.stringify(mine).includes('bot:'), false);
 });

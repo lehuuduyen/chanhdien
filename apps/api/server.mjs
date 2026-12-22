@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { PROTOCOL_VERSION } from '@chanh-dien/protocol';
 import { createDirectoryFromEnv } from '@chanh-dien/room-directory';
 import {
-  cinemaRoomName, getRoomRules, isPrivateRoomId, parseCinemaRoomId, parseThienRoomId, ROOM_CATALOG, roomTypeOf, thienRoomName,
+  cinemaRoomName, getRoomRules, isPrivateRoomId, parseCinemaRoomId, parseThienRoomId, ROOM_CATALOG, roomTypeOf, THIEN_RULES, thienRoomName,
 } from '@chanh-dien/room-rules';
 import { createJoinTicket, DEFAULT_LOCAL_SECRET, verifyRoomInvite } from '@chanh-dien/session-token';
 import { corsHeaders, json, readJson } from './http.mjs';
@@ -367,7 +367,11 @@ if (isMain) {
     // Game Bấm Giờ: đề / lịch sử / Bảng vàng chung file SQLite với tài khoản.
     stopwatch: accounts ? createStopwatchStore({ db: accounts.database }) : null,
     // Khu Trí tuệ: đề mỗi ngày lấy từ secret (không đoán trước), ngày theo GARDEN_TIMEZONE, chung file SQLite tài khoản.
-    brain: accounts ? createBrainStore({ db: accounts.database, secret, timeZone: process.env.GARDEN_TIMEZONE || 'America/Los_Angeles' }) : null,
+    // Bot chánh điện cũng lên Bảng vàng Đề hôm nay (BRAIN_BOTS=0 để tắt).
+    brain: accounts ? createBrainStore({
+      db: accounts.database, secret, timeZone: process.env.GARDEN_TIMEZONE || 'America/Los_Angeles',
+      bots: process.env.BRAIN_BOTS === '0' ? [] : THIEN_RULES.bots.names,
+    }) : null,
     // Đua xe: Bảng vàng (vòng nhanh nhất, số lần về nhất), chung file SQLite tài khoản.
     race: accounts ? createRaceStore({ db: accounts.database, timeZone: process.env.GARDEN_TIMEZONE || 'America/Los_Angeles' }) : null,
     privateRooms: accounts ? createPrivateRooms({ db: accounts.database, accounts, garden, friendLinks, notifyRealtime: realtimePrivateRoomNotifier(realtimeInternalUrls, secret) }) : null,

@@ -16,6 +16,8 @@
 // Bảng vàng (board) nhiều tiêu chí, mỗi bảng top 20 (dòng của mình có you: true): today (tổng Đề hôm nay), games.<trò>
 // (từng trò hôm nay, top 10), week (tổng 7 ngày), streak (chuỗi ngày đang giữ), iq (chỉ số tốt nhất 30 ngày), quiz
 // (ván Đố vui thắng 7 ngày), duel (trận Đấu trí thắng 7 ngày). me.ranks.<bảng> = { rank, ...dòng } kể cả khi ngoài top.
+// Bot chánh điện cũng làm Đề hôm nay (tính theo HMAC, không ghi database — xem "Bot làm Đề hôm nay" bên dưới) nên có
+// tên ở today, games, week, streak và được tính vào players / percent; không có ở iq, quiz, duel.
 //   POST /api/v1/brain/round  { game }          → { ok, roundId, game, limitMs, problem, practice, previous, replay, extra }
 //   POST /api/v1/brain/answer { roundId, answers } → daily: { ok, points, correct, wrong, total, solution, percent, saved,
 //                                                  previous, best, day, pastDay, practice, extra, today, streak }
@@ -37,7 +39,9 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { gardenDay } from '@chanh-dien/garden';
 import { DEFAULT_LOCAL_SECRET, internalKey } from '@chanh-dien/session-token';
 import { allow, body, currentAccount, sameOrigin } from './auth.mjs';
-import { BRAIN_GAMES, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, buildQuizRoom, dailyGames, DUEL_ITEMS, gradePuzzle, IQ_ITEMS, iqIndex, LEGACY_DAILY, percentileOf } from './brain-puzzles.mjs';
+import {
+  BRAIN_GAMES, BRAIN_LIMITS, BRAIN_SLACK_MS, buildPuzzle, buildQuizRoom, dailyGames, DUEL_ITEMS, gradePuzzle, IQ_ITEMS, iqIndex, LEGACY_DAILY, percentileOf, rng,
+} from './brain-puzzles.mjs';
 import { json } from './http.mjs';
 import { requestIpHash } from './moderation.mjs';
 
@@ -68,6 +72,10 @@ const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 // Quản trị đặt điểm qua Telegram (/diemtt): điểm mỗi trò 0–100 như lúc chấm, sửa được ngày trong ngần ấy ngày gần nhất.
 const DAILY_MAX = 100;
 const ADMIN_DAYS = 30;
+// Bot trên Bảng vàng Đề hôm nay: số bot có thói quen làm đề, ngày đầu tiên bot làm (không có điểm bot trước ngày này).
+const BOT_ROSTER = 24;
+const BOT_START_DAY = '2026-12-21';
+const BOT_ID = 'bot:';
 const GAME_NAMES = {
   bells: '🔔 Nhớ tiếng chuông', grid: '💡 Nhớ ô sáng', matrix: '🪷 Đố hình', space: '🧊 Không gian', series: '🔢 Đố số',
   sudoku: '✏️ Sudoku', math: '🧮 Tính nhẩm', compare: '⚖️ So nhanh', stroop: '🎨 Màu mực', search: '👀 Tìm hình lạ',
@@ -88,7 +96,9 @@ function nextDayStart(at, timeZone) {
   return high;
 }
 
-export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles', now = Date.now, random = () => randomInt(0, 2 ** 32 - 1) }) {
+export function createBrainStore({
+  db, secret, timeZone = 'America/Los_Angeles', now = Date.now, random = () => randomInt(0, 2 ** 32 - 1), bots = [], botsFrom = BOT_START_DAY,
+}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS brain_rounds (
       id TEXT PRIMARY KEY,
@@ -263,6 +273,93 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     const games = countedGames(day, new Set(rows.map((row) => row.game)));
     return Object.fromEntries(rows.filter((row) => games.includes(row.game)).map((row) => [row.game, row.points]));
   };
+  // ---- Bot làm Đề hôm nay ----
+  // Bot chánh điện cũng làm Đề hôm nay như người thật để Bảng vàng không vắng. BOT_ROSTER bot chọn theo HMAC(secret, tên)
+  // trong kho tên bot chánh điện; mỗi bot một thói quen cố định: hay làm hay thỉnh thoảng (habit = xác suất làm mỗi
+  // ngày, người làm đều có chuỗi ngày), giờ quen, trình độ, trò giỏi / dở, hay làm đủ 5 trò. Mỗi ngày tính theo
+  // HMAC(secret, ngày + tên): có làm không, giờ bắt đầu (quanh giờ quen), làm mấy trò, thứ tự, điểm từng trò; trò nào
+  // chỉ hiện khi đã tới giờ bot làm xong nên bảng hôm nay đông dần trong ngày. Không ghi database: máy API nào cũng tính
+  // ra như nhau. Bot chỉ có ở các bảng tính từ điểm Đề hôm nay (Hôm nay, từng trò, 7 ngày, Chuỗi) và % "cao hơn người
+  // chơi hôm nay"; bot không có tài khoản nên không có trong IQ / Đố vui / Đấu trí, không sửa được bằng /diemtt.
+  const hashOf = (text) => createHmac('sha256', secret).update(text).digest().readUInt32BE(0);
+  const roster = [...new Set(bots)].map((name) => ({ name, order: hashOf(`brain-bot-roster:${name}`) }))
+    .sort((a, b) => a.order - b.order).slice(0, BOT_ROSTER)
+    .map(({ name }) => {
+      const pick = rng(hashOf(`brain-bot:${name}`));
+      return {
+        name, id: `${BOT_ID}${name}`,
+        habit: 0.3 + pick() * 0.65,
+        skill: 0.4 + pick() * 0.45,
+        hour: pick() * 24,
+        full: 0.7 + pick() * 0.25,
+        talent: Object.fromEntries(BRAIN_GAMES.map((game) => [game, (pick() - 0.5) * 24])),
+      };
+    });
+  const botById = new Map(roster.map((bot) => [bot.id, bot]));
+  // Mốc 0h của một ngày theo múi giờ (tìm nhị phân, đúng cả ngày đổi giờ mùa hè), nhớ theo ngày.
+  const dayStarts = new Map();
+  const dayStartOf = (day) => {
+    if (!dayStarts.has(day)) {
+      if (dayStarts.size > 400) dayStarts.clear();
+      const probe = Date.parse(`${day}T12:00:00Z`);
+      let low = probe - 50 * 3_600_000;
+      let high = probe + 50 * 3_600_000;
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (gardenDay(middle, timeZone) >= day) high = middle;
+        else low = middle;
+      }
+      dayStarts.set(day, high);
+    }
+    return dayStarts.get(day);
+  };
+  // Bài của một bot trong một ngày: null (không làm) hoặc [{ game, points, at }] theo thứ tự làm. Ngày đã qua không đổi
+  // nên nhớ lại được.
+  const botPlans = new Map();
+  function botPlan(bot, day) {
+    const key = `${bot.name}|${day}`;
+    if (botPlans.has(key)) return botPlans.get(key);
+    if (botPlans.size > 20_000) botPlans.clear();
+    let plan = null;
+    const pick = rng(hashOf(`brain-bot:${day}:${bot.name}`));
+    if (day >= botsFrom && pick() < bot.habit) {
+      const games = [...gamesOf(day)];
+      for (let index = games.length - 1; index > 0; index -= 1) {
+        const other = Math.floor(pick() * (index + 1));
+        [games[index], games[other]] = [games[other], games[index]];
+      }
+      const count = pick() < bot.full ? games.length : 2 + Math.floor(pick() * (games.length - 2));
+      // Bắt đầu quanh giờ quen ±1,5 giờ, từ 0h15 tới 22h30 để làm xong trong ngày; mỗi trò 2–10 phút.
+      let minute = Math.min(22.5 * 60, Math.max(15, ((bot.hour + (pick() - 0.5) * 3 + 24) % 24) * 60));
+      const start = dayStartOf(day);
+      plan = games.slice(0, count).map((game) => {
+        minute += 2 + pick() * 8;
+        const points = Math.round(bot.skill * 100 + bot.talent[game] + (pick() + pick() - 1) * 30);
+        return { game, points: Math.max(0, Math.min(DAILY_MAX, points)), at: start + Math.round(minute * 60_000) };
+      });
+    }
+    botPlans.set(key, plan);
+    return plan;
+  }
+  // Điểm bot đã làm xong tới lúc này của một ngày, cùng dạng dòng brain_daily.
+  const botRows = (day, at = now()) => roster.flatMap((bot) => (botPlan(bot, day) || []).filter((item) => item.at <= at)
+    .map((item) => ({ account_id: bot.id, day, game: item.game, points: item.points, display_name: bot.name, at: item.at })));
+  // Chuỗi ngày của bot: như người (hôm nay chưa đủ thì tính tới hôm qua), không tính trước botsFrom.
+  function botStreak(bot, day) {
+    const at = now();
+    const complete = (date) => {
+      const plan = botPlan(bot, date);
+      return Boolean(plan) && plan.length === gamesOf(date).length && plan.every((item) => item.at <= at);
+    };
+    let date = complete(day) ? day : previousDay(day);
+    let count = 0;
+    while (date >= botsFrom && complete(date)) {
+      count += 1;
+      date = previousDay(date);
+    }
+    return count;
+  }
+
   // ---- Bảng vàng ----
   // Mỗi bảng giữ cả danh sách đã xếp (để báo hạng của người ngoài top), dòng mang mã tài khoản (không gửi ra ngoài).
   // Tính lại khi có điểm mới; dữ liệu lớn thì giãn lần tính (lần trước tốn bao lâu thì chờ gấp 20 lần, tối đa 5 giây).
@@ -292,7 +389,7 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
     while (days.length < WEEK_DAYS) days.push(previousDay(days.at(-1)));
     // Người → ngày → trò → điểm; tên lấy theo lần ghi điểm mới nhất.
     const accounts = new Map();
-    for (const row of query.boardRows.all(days.at(-1), day)) {
+    for (const row of [...query.boardRows.all(days.at(-1), day), ...days.flatMap((date) => botRows(date))]) {
       let account = accounts.get(row.account_id);
       if (!account) accounts.set(row.account_id, (account = { id: row.account_id, name: row.display_name, at: row.at, days: new Map() }));
       if (row.at > account.at) Object.assign(account, { name: row.display_name, at: row.at });
@@ -327,7 +424,9 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
         if (row) perGame[game].push({ id, name, points: row.points, at: row.at });
       }
       // Chuỗi còn giữ: đủ đề hôm nay hoặc hôm qua.
-      if (complete.has(day) || complete.has(days[1])) streaks.push({ id, name, days: boardStreak(id, day), points, at: last });
+      if (complete.has(day) || complete.has(days[1])) {
+        streaks.push({ id, name, days: botById.has(id) ? botStreak(botById.get(id), day) : boardStreak(id, day), points, at: last });
+      }
     }
     const at = now();
     return {
@@ -639,7 +738,10 @@ export function createBrainStore({ db, secret, timeZone = 'America/Los_Angeles',
       }
       const best = member ? query.daily.get(accountId, round.day, round.game).points : null;
       const day = today();
-      const others = extra ? [] : query.dayScores.all(round.day, round.game, accountId || '').map((row) => row.points);
+      const others = extra ? [] : [
+        ...query.dayScores.all(round.day, round.game, accountId || '').map((row) => row.points),
+        ...botRows(round.day).filter((row) => row.game === round.game).map((row) => row.points),
+      ];
       const percent = others.length >= DAILY_PERCENT_MIN ? Math.round(percentileOf(graded.points, others) * 100) : null;
       return {
         ok: true, game: round.game, points: graded.points, correct: graded.correct, wrong: graded.wrong, total: graded.total,
